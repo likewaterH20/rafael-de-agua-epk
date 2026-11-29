@@ -35,6 +35,16 @@ CREATE TABLE IF NOT EXISTS downloads (
   ua          TEXT
 );
 
+-- Failed unlock attempts, so a pack password cannot be brute-forced.
+-- Cleared on a successful unlock.
+CREATE TABLE IF NOT EXISTS attempts (
+  ip     TEXT NOT NULL,
+  pack   TEXT NOT NULL,
+  n      INTEGER NOT NULL DEFAULT 0,
+  first  TEXT NOT NULL,
+  PRIMARY KEY (ip, pack)
+);
+
 CREATE INDEX IF NOT EXISTS idx_tracks_pack ON tracks(pack, sort);
 CREATE INDEX IF NOT EXISTS idx_downloads_ts ON downloads(ts DESC);
 CREATE INDEX IF NOT EXISTS idx_downloads_email ON downloads(email);

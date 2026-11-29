@@ -34,7 +34,7 @@ function cors(origin) {
   const ok = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
   return {
     'Access-Control-Allow-Origin': ok,
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
     'Vary': 'Origin',
   };
@@ -66,7 +66,9 @@ async function hmacKey(secret) {
   ]);
 }
 
-/** Signed, expiring token. Not a JWT, just payload.signature — enough for this job. */
+/** Signed, expiring token. Not a JWT, just payload.signature — enough for this job.
+ *  🚨 Every token carries a `typ`. Without it a 60s /file token and a 2h session token
+ *  are interchangeable, because they are signed with the same secret. */
 async function sign(payload, secret, ttlSeconds) {
   const body = { ...payload, exp: Math.floor(Date.now() / 1000) + ttlSeconds };
   const data = b64url.enc(enc.encode(JSON.stringify(body)));
@@ -74,7 +76,7 @@ async function sign(payload, secret, ttlSeconds) {
   return `${data}.${b64url.enc(sig)}`;
 }
 
-async function verify(token, secret) {
+async function verify(token, secret, wantType) {
   if (typeof token !== 'string' || !token.includes('.')) return null;
   const [data, sig] = token.split('.');
   let okSig = false;
@@ -91,6 +93,7 @@ async function verify(token, secret) {
     return null;
   }
   if (!body.exp || body.exp < Math.floor(Date.now() / 1000)) return null;
+  if (wantType && body.typ !== wantType) return null;   // a file token is not a session token
   return body;
 }
 
@@ -158,9 +161,40 @@ async function streamFromR2(request, env, key, { download, filename }) {
 
 /* ---------- routes ---------- */
 
+/* Lockout: 8 wrong guesses from one IP against one pack inside 15 minutes and that
+ * pair is frozen for the rest of the window. PBKDF2 already makes each guess slow;
+ * this makes a sustained run pointless. */
+const MAX_TRIES = 8;
+const WINDOW_MIN = 15;
+
+async function tooManyTries(env, ip, pack) {
+  const row = await env.DB.prepare('SELECT n, first FROM attempts WHERE ip = ? AND pack = ?').bind(ip, pack).first();
+  if (!row) return false;
+  const age = (Date.now() - Date.parse(row.first)) / 60000;
+  if (age > WINDOW_MIN) {
+    await env.DB.prepare('DELETE FROM attempts WHERE ip = ? AND pack = ?').bind(ip, pack).run();
+    return false;
+  }
+  return row.n >= MAX_TRIES;
+}
+
+async function noteFailure(env, ip, pack) {
+  await env.DB.prepare(
+    'INSERT INTO attempts (ip, pack, n, first) VALUES (?,?,1,?) ' +
+      'ON CONFLICT(ip, pack) DO UPDATE SET n = n + 1'
+  )
+    .bind(ip, pack, new Date().toISOString())
+    .run();
+}
+
 async function unlock(request, env, origin) {
   const { pack, password } = await request.json().catch(() => ({}));
   if (!pack || !password) return json({ error: 'Missing pack or password.' }, 400, origin);
+
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  if (await tooManyTries(env, ip, pack)) {
+    return json({ error: `Too many tries. Wait ${WINDOW_MIN} minutes.` }, 429, origin);
+  }
 
   const row = await env.DB.prepare('SELECT slug, title, note, salt, pass_hash FROM packs WHERE slug = ?')
     .bind(pack)
@@ -169,10 +203,15 @@ async function unlock(request, env, origin) {
   // Same message and roughly the same work whether the pack exists or not.
   if (!row) {
     await hashPassword(password, b64url.enc(crypto.getRandomValues(new Uint8Array(16))));
+    await noteFailure(env, ip, pack);
     return json({ error: 'Wrong password.' }, 401, origin);
   }
   const got = await hashPassword(password, row.salt);
-  if (!sameString(got, row.pass_hash)) return json({ error: 'Wrong password.' }, 401, origin);
+  if (!sameString(got, row.pass_hash)) {
+    await noteFailure(env, ip, pack);
+    return json({ error: 'Wrong password.' }, 401, origin);
+  }
+  await env.DB.prepare('DELETE FROM attempts WHERE ip = ? AND pack = ?').bind(ip, pack).run();
 
   const { results } = await env.DB.prepare(
     'SELECT id, title, artist, note, duration, master_name FROM tracks WHERE pack = ? ORDER BY sort, id'
@@ -180,7 +219,7 @@ async function unlock(request, env, origin) {
     .bind(pack)
     .all();
 
-  const token = await sign({ pack }, env.TOKEN_SECRET, 2 * 60 * 60);
+  const token = await sign({ typ: 'session', pack }, env.TOKEN_SECRET, 2 * 60 * 60);
   return json(
     {
       pack: { slug: row.slug, title: row.title, note: row.note },
@@ -195,7 +234,7 @@ async function unlock(request, env, origin) {
 /** Re-open a pack from a token the browser already holds, so a refresh does not re-ask. */
 async function session(request, env, origin) {
   const url = new URL(request.url);
-  const claim = await verify(url.searchParams.get('t'), env.TOKEN_SECRET);
+  const claim = await verify(url.searchParams.get('t'), env.TOKEN_SECRET, 'session');
   if (!claim) return json({ error: 'expired' }, 401, origin);
 
   const row = await env.DB.prepare('SELECT slug, title, note FROM packs WHERE slug = ?').bind(claim.pack).first();
@@ -212,7 +251,7 @@ async function session(request, env, origin) {
 
 async function download(request, env, origin, ctx) {
   const { track, email, token } = await request.json().catch(() => ({}));
-  const claim = await verify(token, env.TOKEN_SECRET);
+  const claim = await verify(token, env.TOKEN_SECRET, 'session');
   if (!claim) return json({ error: 'Session expired. Enter the password again.' }, 401, origin);
   if (!email || !EMAIL_RE.test(String(email).trim())) return json({ error: 'That email does not look right.' }, 400, origin);
 
@@ -238,13 +277,18 @@ async function download(request, env, origin, ctx) {
     .run();
 
   // Short-lived and single-purpose: the link cannot be forwarded and still work.
-  const fileToken = await sign({ pack: claim.pack, key: row.master_key, name: row.master_name }, env.TOKEN_SECRET, 60);
+  const fileToken = await sign(
+    { typ: 'file', pack: claim.pack, key: row.master_key, name: row.master_name },
+    env.TOKEN_SECRET,
+    60
+  );
   return json({ url: `/file?t=${encodeURIComponent(fileToken)}` }, 200, origin);
 }
 
 async function adminLog(request, env, origin) {
-  const url = new URL(request.url);
-  const key = url.searchParams.get('key') || '';
+  // 🚨 Header, not ?key=. Query strings end up in server logs, browser history
+  // and Referer headers; an admin key does not belong in any of those.
+  const key = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   if (!env.ADMIN_KEY || !sameString(key, env.ADMIN_KEY)) return json({ error: 'Nope.' }, 401, origin);
 
   const { results } = await env.DB.prepare(
@@ -268,7 +312,7 @@ export default {
       if (url.pathname === '/admin/log') return await adminLog(request, env, origin);
 
       if (url.pathname === '/stream') {
-        const claim = await verify(url.searchParams.get('t'), env.TOKEN_SECRET);
+        const claim = await verify(url.searchParams.get('t'), env.TOKEN_SECRET, 'session');
         if (!claim) return new Response('Session expired', { status: 401, headers: cors(origin) });
         const row = await env.DB.prepare('SELECT preview_key FROM tracks WHERE id = ? AND pack = ?')
           .bind(url.searchParams.get('track'), claim.pack)
@@ -280,7 +324,7 @@ export default {
       }
 
       if (url.pathname === '/file') {
-        const claim = await verify(url.searchParams.get('t'), env.TOKEN_SECRET);
+        const claim = await verify(url.searchParams.get('t'), env.TOKEN_SECRET, 'file');
         if (!claim || !claim.key) return new Response('Link expired', { status: 401, headers: cors(origin) });
         const res = await streamFromR2(request, env, claim.key, { download: true, filename: claim.name });
         for (const [k, v] of Object.entries(cors(origin))) res.headers.set(k, v);
@@ -291,7 +335,9 @@ export default {
 
       return json({ error: 'Not found' }, 404, origin);
     } catch (err) {
-      return json({ error: 'Server error', detail: String(err && err.message || err) }, 500, origin);
+      // Detail goes to the Worker log, never to the caller: it can carry SQL and schema.
+      console.error('pack-worker', url.pathname, err && err.stack ? err.stack : err);
+      return json({ error: 'Server error' }, 500, origin);
     }
   },
 };
