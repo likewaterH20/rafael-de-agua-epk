@@ -65,7 +65,11 @@
           hasZip: res.d.pack.hasZip, zipSize: res.d.pack.zipSize,
           tracks: res.d.tracks, token: res.d.token,
         }];
-        try { sessionStorage.setItem('pk:key', pw); } catch (_) {}
+        // 🚨 Store the per-pack TOKENS, never the password. A token expires in
+        // 2h and is scoped to one pack; the password is the keys to everything.
+        try {
+          sessionStorage.setItem('pk:tokens', JSON.stringify(packs.map(function (x) { return x.token; })));
+        } catch (_) {}
         render(packs);
       })
       .catch(function (err) { showErr(gateErr, err.message); })
@@ -315,22 +319,27 @@
   /* ---------- a refresh should not re-ask ---------- */
 
   (function resume() {
-    var pw = null;
-    try { pw = sessionStorage.getItem('pk:key'); } catch (_) {}
-    if (!pw) return;
-    fetch(API + '/unlock', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(slug ? { pack: slug, password: pw } : { password: pw }),
-    })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) {
-        if (!d) { try { sessionStorage.removeItem('pk:key'); } catch (_) {} return; }
-        render(d.packs || [{
-          slug: d.pack.slug, title: d.pack.title, note: d.pack.note,
-          hasZip: d.pack.hasZip, zipSize: d.pack.zipSize, tracks: d.tracks, token: d.token,
-        }]);
+    var saved = [];
+    try { saved = JSON.parse(sessionStorage.getItem('pk:tokens') || '[]'); } catch (_) {}
+    if (!saved.length) return;
+
+    // One /session call per token. Tokens that have expired just drop out.
+    Promise.all(
+      saved.map(function (tk) {
+        return fetch(API + '/session?t=' + encodeURIComponent(tk))
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .catch(function () { return null; });
       })
-      .catch(function () {});
+    ).then(function (list) {
+      var packs = list.filter(Boolean).map(function (d) {
+        return {
+          slug: d.pack.slug, title: d.pack.title, note: d.pack.note,
+          hasZip: d.pack.hasZip, zipSize: d.pack.zipSize,
+          tracks: d.tracks, token: d.token,
+        };
+      });
+      if (!packs.length) { try { sessionStorage.removeItem('pk:tokens'); } catch (_) {} return; }
+      render(packs);
+    });
   })();
 })();

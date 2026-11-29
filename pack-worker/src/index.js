@@ -177,6 +177,13 @@ async function streamFromR2(request, env, key, { download, filename }) {
 const MAX_TRIES = 8;
 const WINDOW_MIN = 15;
 
+/* 🚨 ONE bucket per IP, not per pack.
+ * Separate buckets per pack would hand an attacker 8 tries EACH, and the
+ * pack-less path is worse still: it tests the password against every pack in a
+ * single request, so one "attempt" buys N password checks. Every unlock path
+ * charges the same counter. */
+const BUCKET = '*';
+
 async function countAttempt(env, ip, pack) {
   const now = new Date().toISOString();
   const row = await env.DB.prepare(
@@ -237,17 +244,17 @@ async function unlock(request, env, origin) {
 
   // No pack named: show every pack this password opens, as separate sections.
   if (!pack) {
-    if ((await countAttempt(env, ip, '*')) > MAX_TRIES) {
+    if ((await countAttempt(env, ip, BUCKET)) > MAX_TRIES) {
       return json({ error: `Too many tries. Wait ${WINDOW_MIN} minutes.` }, 429, origin);
     }
     const packs = await openAll(env, password, origin);
     if (!packs) return json({ error: BAD_UNLOCK }, 401, origin);
-    await clearAttempts(env, ip, '*');
+    await clearAttempts(env, ip, BUCKET);
     return json({ packs }, 200, origin);
   }
 
   // Costs this attempt up front, whatever the outcome.
-  if ((await countAttempt(env, ip, pack)) > MAX_TRIES) {
+  if ((await countAttempt(env, ip, BUCKET)) > MAX_TRIES) {
     return json({ error: `Too many tries. Wait ${WINDOW_MIN} minutes.` }, 429, origin);
   }
 
@@ -266,7 +273,7 @@ async function unlock(request, env, origin) {
   }
   const got = await hashPassword(password, row.salt);
   if (!sameString(got, row.pass_hash)) return json({ error: BAD_UNLOCK }, 401, origin);
-  await clearAttempts(env, ip, pack);
+  await clearAttempts(env, ip, BUCKET);
 
   const { results } = await env.DB.prepare(
     'SELECT id, title, artist, note, duration, master_name FROM tracks WHERE pack = ? ORDER BY sort, id'
