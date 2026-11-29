@@ -521,3 +521,24 @@ body.shot .p-hero{min-height:0}
 .pk-all[hidden]{display:none}
 .pk-all-t{display:block;font-weight:500;font-size:16px;line-height:1.4}
 .pk-all-m{display:block;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--paper-2);margin-top:5px}
+
+/* owner page: his packs + the download log */
+.pk-h2{font-family:var(--sub);font-weight:500;font-size:clamp(19px,2vw,23px);letter-spacing:-.01em;
+  margin:0;padding-top:6px}
+.pk-mine{border-top:1px solid var(--line);padding:18px 0}
+.pk-mine:last-of-type{border-bottom:1px solid var(--line)}
+.pk-mine-t{display:block;font-weight:500;font-size:17px;line-height:1.4}
+.pk-mine-u{display:block;font-size:13px;color:var(--gold);margin-top:6px;word-break:break-all}
+.pk-mine-u:hover{opacity:.8}
+.pk-mine-row{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:12px}
+.pk-mine-n{font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:var(--paper-2)}
+.pk-logwrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+/* min-width so the wrapper scrolls sideways instead of crushing an email
+   into a one-character-wide column on a narrow pane */
+.pk-log{width:100%;min-width:560px;border-collapse:collapse;font-size:14px}
+.pk-log th{text-align:left;font-size:11px;letter-spacing:.2em;text-transform:uppercase;
+  color:var(--paper-2);font-weight:500;padding:0 18px 10px 0;white-space:nowrap}
+.pk-log td{padding:11px 18px 11px 0;border-top:1px solid var(--line);vertical-align:top}
+.pk-log tr:first-child td{border-top:0}
+.pk-log-when,.pk-log-where{color:var(--paper-2);white-space:nowrap;font-size:13px}
+.pk-log-em{color:var(--gold);white-space:nowrap}
