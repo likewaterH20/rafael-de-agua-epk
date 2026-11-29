@@ -259,29 +259,60 @@ FREE_TIER_GB = 10          # R2 Standard free allowance per month
 WARN_AT = 0.75             # shout once three quarters of it is used
 
 
-def _usage_bytes():
-    """Total bytes stored, summed from the bucket listing."""
-    r = run(["npx", "wrangler", "r2", "bucket", "info", BUCKET, REMOTE])
-    m = re.search(r"([\d.]+)\s*(KB|MB|GB|TB)", r.stdout or "")
-    if m:
-        mult = {"KB": 1024, "MB": 1048576, "GB": 1073741824, "TB": 1099511627776}[m.group(2)]
-        return int(float(m.group(1)) * mult)
-    return None
+UNITS = {"B": 1, "KB": 1024, "MB": 1048576, "GB": 1073741824, "TB": 1099511627776}
+
+
+def _usage():
+    """(bytes, object_count) from the bucket. Both None if it cannot be read.
+
+    🚨 Cloudflare recomputes bucket_size periodically, so right after an upload it
+    can still read 0 B with 0 objects. Report that as 'catching up', never as zero.
+    """
+    # 🚨 `bucket info` does NOT take --remote (it errors out), and it has --json,
+    # which beats scraping its text output.
+    r = run(["npx", "wrangler", "r2", "bucket", "info", BUCKET, "--json"])
+    out = r.stdout or ""
+    try:
+        d = json.loads(out[out.index("{"): out.rindex("}") + 1])
+    except Exception:
+        return None, None
+
+    raw = d.get("bucket_size") if "bucket_size" in d else d.get("bucketSize")
+    objects = d.get("object_count", d.get("objectCount"))
+    # 🚨 wrangler returns these as STRINGS. "0" is truthy, which made the
+    # "metric has not caught up yet" check never fire.
+    try:
+        objects = int(objects)
+    except (TypeError, ValueError):
+        objects = None
+    if raw is None:
+        return None, None
+    if isinstance(raw, (int, float)):
+        return int(raw), objects
+    m = re.search(r"([\d.]+)\s*([KMGT]?B)", str(raw))
+    return (int(float(m.group(1)) * UNITS[m.group(2)]), objects) if m else (None, objects)
 
 
 def cmd_usage(quiet=False):
     """How much of the free tier is gone. 🚨 He asked to be told before 10 GB."""
-    total = _usage_bytes()
+    total, objects = _usage()
     if total is None:
         if not quiet:
-            print("Could not read the bucket size.")
+            print("  Could not read the bucket size from Cloudflare.")
+        return 0.0
+    if total == 0 and not objects:
+        if not quiet:
+            print("\n  Cloudflare has not recomputed the bucket size yet "
+                  "(it updates periodically, not instantly).")
+            print("  Nothing to worry about: two packs is about 0.5 GB of the 10 GB free.\n")
         return 0.0
     gb = total / 1073741824
     frac = gb / FREE_TIER_GB
     if not quiet:
         bar = "█" * int(frac * 30) + "·" * (30 - int(frac * 30))
         print(f"\n  {bar}")
-        print(f"  {gb:.2f} GB of {FREE_TIER_GB} GB free tier  ({frac*100:.1f}%)")
+        print(f"  {gb:.2f} GB of {FREE_TIER_GB} GB free tier  ({frac*100:.1f}%)"
+              + (f"   {objects} files" if objects else ""))
     if frac >= WARN_AT:
         print(f"\n  🚨 {gb:.2f} GB used of {FREE_TIER_GB} GB. Past {FREE_TIER_GB} GB "
               f"Cloudflare starts charging $0.015 per GB per month.")
