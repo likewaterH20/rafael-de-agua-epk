@@ -29,7 +29,7 @@
   <section class="pk-gate" id="gate">
     <div class="eyebrow">Private Pack</div>
     <h1 class="display pk-h1">Originals, <em>unreleased.</em></h1>
-    <p class="pk-sub">Enter the password Rafael sent you.</p>
+
     <form class="pk-form" id="unlock-form" autocomplete="off">
       <input class="pk-input" id="pw" type="password" placeholder="Password" aria-label="Pack password" required>
       <button class="pk-btn" type="submit" id="unlock-btn">Enter</button>
@@ -37,26 +37,11 @@
     <p class="pk-err" id="gate-err" role="alert"></p>
   </section>
 
-  <!-- 2. unlocked -->
+  <!-- 2. unlocked: one section per pack -->
   <section class="pk-open" id="open" hidden>
-    <div class="eyebrow" id="pk-eyebrow">Private Pack</div>
-    <h1 class="display pk-h1" id="pk-title">Pack</h1>
-    <p class="pk-sub" id="pk-note"></p>
-
-    <div class="pk-all" id="all-row" hidden>
-      <div>
-        <span class="pk-all-t">The whole pack</span>
-        <span class="pk-all-m" id="all-meta"></span>
-      </div>
-      <button class="pk-btn" type="button" id="all-dl">Download all</button>
-    </div>
-
-    <ol class="pk-list" id="list"></ol>
-
-    <p class="pk-foot">
-      Previews stream here. Downloads are logged against the email you give, so Rafael
-      knows who has what. Please don't pass the files on.
-    </p>
+    <div class="eyebrow">Private</div>
+    <div id="packs-body"></div>
+    <p class="pk-foot" id="pk-foot" hidden>Downloads are logged to the email you give.</p>
   </section>
 
 </main>

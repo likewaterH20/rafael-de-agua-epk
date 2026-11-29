@@ -195,11 +195,57 @@ function clearAttempts(env, ip, pack) {
   return env.DB.prepare('DELETE FROM attempts WHERE ip = ? AND pack = ?').bind(ip, pack).run();
 }
 
+/** Every pack this password opens, each with its tracks. Used when no single
+ *  pack is named, so one link can show several sections. */
+async function openAll(env, password, origin) {
+  const { results } = await env.DB.prepare(
+    'SELECT slug, title, note, salt, pass_hash, zip_key, zip_size FROM packs ORDER BY slug'
+  ).all();
+
+  const open = [];
+  for (const row of results || []) {
+    const got = await hashPassword(password, row.salt);
+    if (sameString(got, row.pass_hash)) open.push(row);
+  }
+  if (!open.length) return null;
+
+  const packs = [];
+  for (const row of open) {
+    const t = await env.DB.prepare(
+      'SELECT id, title, artist, note, duration, master_name FROM tracks WHERE pack = ? ORDER BY sort, id'
+    )
+      .bind(row.slug)
+      .all();
+    packs.push({
+      slug: row.slug,
+      title: row.title,
+      note: row.note,
+      hasZip: !!row.zip_key,
+      zipSize: row.zip_size,
+      tracks: t.results || [],
+      token: await sign({ typ: 'session', pack: row.slug }, env.TOKEN_SECRET, 2 * 60 * 60),
+    });
+  }
+  return packs;
+}
+
 async function unlock(request, env, origin) {
   const { pack, password } = await request.json().catch(() => ({}));
-  if (!pack || !password) return json({ error: 'Missing pack or password.' }, 400, origin);
+  if (!password) return json({ error: 'Missing password.' }, 400, origin);
 
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+
+  // No pack named: show every pack this password opens, as separate sections.
+  if (!pack) {
+    if ((await countAttempt(env, ip, '*')) > MAX_TRIES) {
+      return json({ error: `Too many tries. Wait ${WINDOW_MIN} minutes.` }, 429, origin);
+    }
+    const packs = await openAll(env, password, origin);
+    if (!packs) return json({ error: BAD_UNLOCK }, 401, origin);
+    await clearAttempts(env, ip, '*');
+    return json({ packs }, 200, origin);
+  }
+
   // Costs this attempt up front, whatever the outcome.
   if ((await countAttempt(env, ip, pack)) > MAX_TRIES) {
     return json({ error: `Too many tries. Wait ${WINDOW_MIN} minutes.` }, 429, origin);

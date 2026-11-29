@@ -461,25 +461,43 @@ body.shot .p-hero{min-height:0}
 .pk-err{color:#e2766b;font-size:14px;margin:0;min-height:1.2em;opacity:0;transition:opacity .2s}
 .pk-err.on{opacity:1}
 
-/* track rows — same hairline rhythm as the mixes and genre lists */
-.pk-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
-.pk-row{position:relative;display:grid;grid-template-columns:34px 44px 1fr auto auto;align-items:center;
-  gap:14px;padding:16px 0;border-bottom:1px solid var(--line)}
-.pk-n{font-size:11px;letter-spacing:.2em;color:var(--gold)}
-.pk-play{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:none;
-  color:var(--gold);cursor:pointer;display:grid;place-items:center;padding:0;
-  transition:border-color .25s,transform .2s}
-.pk-play i{font-style:normal;font-size:12px;line-height:1}
-.pk-play:hover{border-color:var(--gold)}
-.pk-row.playing .pk-play{border-color:var(--gold)}
+/* one block per pack, so several read as separate things */
+.pk-sec + .pk-sec{margin-top:calc(var(--stack) * 1.5)}
+.pk-sec-head{margin-bottom:18px}
+.pk-sec-t{font-family:var(--display);font-weight:400;letter-spacing:-.02em;
+  font-size:clamp(26px,3.4vw,40px);line-height:1.1;margin:0}
+.pk-sec-n{font-size:13px;line-height:1.6;color:var(--paper-2);margin:8px 0 0;max-width:46ch}
+
+/* Track rows. Super minimal: the index doubles as the play control, the
+   download is an arrow rather than a word in a box, and nothing has a
+   border except the hairline between rows. */
+.pk-list{list-style:none;margin:0;padding:0}
+.pk-row{position:relative;display:grid;grid-template-columns:34px 1fr auto 34px;
+  align-items:center;gap:18px;padding:15px 0;border-bottom:1px solid var(--line)}
+.pk-row:first-child{border-top:1px solid var(--line)}
+
+/* index <-> play glyph, same cell */
+.pk-play{position:relative;width:34px;height:26px;padding:0;border:0;background:none;
+  cursor:pointer;display:grid;place-items:center;color:var(--gold)}
+.pk-num,.pk-glyph{grid-area:1/1;transition:opacity .18s}
+.pk-num{font-size:11px;letter-spacing:.2em;line-height:1}
+.pk-glyph{font-size:11px;line-height:1;opacity:0}
+.pk-row:hover .pk-num,.pk-row.playing .pk-num{opacity:0}
+.pk-row:hover .pk-glyph,.pk-row.playing .pk-glyph{opacity:1}
+
 .pk-mid{min-width:0}
-.pk-t{display:block;font-weight:500;font-size:clamp(16px,1.3vw,18px);line-height:1.4}
-.pk-meta{display:block;font-size:12px;letter-spacing:.06em;color:var(--paper-2);margin-top:5px}   /* NOT uppercase: it would turn the key Am into AM */
-.pk-d{font-size:12px;letter-spacing:.2em;color:var(--paper-2);white-space:nowrap}
-.pk-dl{background:none;border:1px solid rgba(239,230,214,.4);color:var(--paper);padding:9px 16px;
-  font-size:11px;letter-spacing:.2em;text-transform:uppercase;cursor:pointer;white-space:nowrap;
-  transition:border-color .25s,color .25s}
-.pk-dl:hover{border-color:var(--gold);color:var(--gold)}
+.pk-t{display:block;font-size:16px;line-height:1.45}
+.pk-meta{display:block;font-size:12px;line-height:1.5;letter-spacing:.04em;color:var(--paper-2);margin-top:3px}
+.pk-row.playing .pk-t{color:var(--gold)}
+.pk-d{font-size:12px;letter-spacing:.14em;color:var(--paper-2);white-space:nowrap;font-variant-numeric:tabular-nums}
+
+/* download: an arrow that only lifts when you are near it */
+.pk-dl{width:34px;height:34px;padding:0;border:0;background:none;cursor:pointer;
+  color:var(--paper-2);font-size:17px;line-height:1;opacity:.35;
+  transition:opacity .18s,color .18s}
+.pk-row:hover .pk-dl{opacity:1}
+.pk-dl:hover,.pk-dl:focus-visible{color:var(--gold);opacity:1}
+
 /* Scrub bar. A 1px line you can actually grab, so the hit area is 18px tall.
    🚨 box-sizing:border-box is global: a 1px height with padding would give a
    ZERO-height content box that paints nothing. The hit zone owns the height and
@@ -488,21 +506,35 @@ body.shot .p-hero{min-height:0}
   pointer-events:none;opacity:0;transition:opacity .2s;touch-action:none;z-index:2}
 .pk-row.playing .pk-bar{pointer-events:auto;opacity:1;cursor:pointer}
 .pk-bar::before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;
-  background:rgba(230,178,77,.2);transform:translateY(-50%)}
+  background:rgba(230,178,77,.18);transform:translateY(-50%)}
 .pk-bar b{position:absolute;left:0;top:50%;height:1px;width:0;background:var(--gold);
   transform:translateY(-50%);transition:width .12s linear}
-.pk-bar i{position:absolute;top:50%;left:0;width:9px;height:9px;margin:-5px 0 0 -4px;
+.pk-bar i{position:absolute;top:50%;left:0;width:7px;height:7px;margin:-4px 0 0 -3px;
   border-radius:50%;background:var(--gold);opacity:0;transition:opacity .2s}
 .pk-bar:hover i,.pk-bar.dragging i,.pk-bar:focus-visible i{opacity:1}
 .pk-bar.dragging b{transition:none}
 .pk-bar:focus-visible{outline:1px solid var(--gold);outline-offset:3px}
-.pk-foot{font-size:13px;line-height:1.6;color:var(--paper-2);max-width:54ch}
 
-@media (max-width:640px){
-  .pk-row{grid-template-columns:28px 40px 1fr;row-gap:10px}
-  .pk-d{grid-column:2/4;justify-self:start}
-  .pk-dl{grid-column:1/4;justify-self:start}
+.pk-foot{font-size:12px;line-height:1.6;color:var(--paper-2);max-width:54ch}
+
+@media (max-width:560px){
+  /* Keep every row to TWO lines. Dropping the duration onto its own line made
+     rows three deep, which is the opposite of minimal. The meta line already
+     carries BPM, key and variant, which is what a writer is scanning for. */
+  .pk-row{grid-template-columns:26px 1fr 26px;gap:12px}
+  .pk-d{display:none}
+  .pk-dl{opacity:1}
 }
+
+/* whole pack, same language as a row */
+.pk-all{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;
+  margin-top:var(--stack);padding-bottom:14px;border-bottom:1px solid var(--line)}
+.pk-all[hidden]{display:none}
+.pk-all-t{display:block;font-size:16px;line-height:1.45}
+.pk-all-m{display:block;font-size:12px;letter-spacing:.04em;color:var(--paper-2);margin-top:3px}
+.pk-all .pk-btn{background:none;border:0;color:var(--gold);padding:6px 0;
+  font-size:12px;letter-spacing:.2em;text-transform:uppercase}
+.pk-all .pk-btn:hover:not(:disabled){background:none;box-shadow:none;opacity:.7}
 
 /* email prompt */
 .pk-modal{position:fixed;inset:0;z-index:70;background:rgba(11,8,9,.9);display:grid;place-items:center;padding:var(--gutter)}

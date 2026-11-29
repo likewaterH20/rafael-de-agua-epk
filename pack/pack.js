@@ -1,73 +1,34 @@
 /* Private pack page.
  *
- * Nothing here is a security boundary — the Worker is. This file only drives the UI.
- * The token it holds is issued by the Worker, expires in 2h, and is scoped to one pack.
+ * ?p=slug  -> that one pack, and nothing else. Use this to send a writer a
+ *             single pack without revealing that others exist.
+ * no ?p=   -> every pack the password opens, each as its own section.
  *
+ * Nothing here is a security boundary; the Worker is. Tokens are issued per
+ * pack, expire in 2h, and are scoped to that pack.
  * 🚨 DOM is built with createElement, never innerHTML.
  */
 (function () {
   'use strict';
 
   var LOCAL = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
-  // Set by tools/set-pack-api.sh after the first `wrangler deploy`.
   var API = LOCAL ? 'http://127.0.0.1:8787' : 'https://rda-packs.likewter.workers.dev';
 
   var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
-  var gate = $('#gate'), open = $('#open'), list = $('#list');
+  var params = new URLSearchParams(location.search);
+  var slug = params.get('p') || location.hash.replace('#', '') || null;
+
+  var gate = $('#gate'), open = $('#open'), body = $('#packs-body');
   var modal = $('#modal'), modalTrack = $('#modal-track'), modalErr = $('#modal-err');
   var gateErr = $('#gate-err');
 
-  // ?p=slug, or /pack/#slug, defaulting to the one pack most links will use.
-  var params = new URLSearchParams(location.search);
-  // 🚨 Must name a pack that EXISTS. This defaulted to a pack that had been
-// deleted, so even a bare /pack/ failed and looked like a bad password.
-var slug = params.get('p') || location.hash.replace('#', '') || 'pack-3';
-
-  var token = null;
+  var tokens = {};                 // slug -> session token
   var audio = new Audio();
   audio.preload = 'none';
-  var playingId = null;
-
-  /* ---------- unlock ---------- */
-
-  function showErr(el, msg) {
-    el.textContent = msg || '';
-    el.classList.toggle('on', !!msg);
-  }
-
-  $('#unlock-form').addEventListener('submit', function (e) {
-    e.preventDefault();
-    var btn = $('#unlock-btn'), pw = $('#pw').value;
-    if (!pw) return;
-    btn.disabled = true;
-    btn.textContent = 'Checking…';
-    showErr(gateErr, '');
-
-    fetch(API + '/unlock', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pack: slug, password: pw }),
-    })
-      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
-      .then(function (res) {
-        // The server deliberately gives one message for a bad password AND a dead
-        // link, so nobody can discover which packs exist. Just show what it says.
-        if (!res.ok) throw new Error(res.d.error || 'Wrong password, or this link is no longer valid.');
-        token = res.d.token;
-        try { sessionStorage.setItem('pk:' + slug, token); } catch (_) {}
-        render(res.d);
-      })
-      .catch(function (err) {
-        showErr(gateErr, err.message || 'Could not reach the server.');
-      })
-      .finally(function () {
-        btn.disabled = false;
-        btn.textContent = 'Enter';
-      });
-  });
-
-  /* ---------- render ---------- */
+  var playing = null;              // {id, slug}
+  var dragging = null;
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -76,89 +37,174 @@ var slug = params.get('p') || location.hash.replace('#', '') || 'pack-3';
     return n;
   }
 
-  function render(data) {
+  function showErr(e, msg) {
+    e.textContent = msg || '';
+    e.classList.toggle('on', !!msg);
+  }
+
+  /* ---------- unlock ---------- */
+
+  $('#unlock-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var btn = $('#unlock-btn'), pw = $('#pw').value;
+    if (!pw) return;
+    btn.disabled = true;
+    btn.textContent = 'Opening…';
+    showErr(gateErr, '');
+
+    fetch(API + '/unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(slug ? { pack: slug, password: pw } : { password: pw }),
+    })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        if (!res.ok) throw new Error(res.d.error || 'Wrong password, or this link is no longer valid.');
+        var packs = res.d.packs || [{
+          slug: res.d.pack.slug, title: res.d.pack.title, note: res.d.pack.note,
+          hasZip: res.d.pack.hasZip, zipSize: res.d.pack.zipSize,
+          tracks: res.d.tracks, token: res.d.token,
+        }];
+        try { sessionStorage.setItem('pk:key', pw); } catch (_) {}
+        render(packs);
+      })
+      .catch(function (err) { showErr(gateErr, err.message); })
+      .finally(function () {
+        btn.disabled = false;
+        btn.textContent = 'Enter';
+      });
+  });
+
+  /* ---------- render ---------- */
+
+  function render(packs) {
     gate.hidden = true;
     open.hidden = false;
-    $('#pk-title').textContent = data.pack.title || 'Pack';
-    var note = $('#pk-note');
-    note.textContent = data.pack.note || '';
-    note.hidden = !data.pack.note;
+    body.textContent = '';
 
-    // whole-pack download, only when the zip has actually been built
-    var allRow = $('#all-row');
-    if (data.pack.hasZip) {
-      allRow.hidden = false;
-      $('#all-meta').textContent =
-        (data.tracks || []).length + ' tracks' + (data.pack.zipSize ? '  ·  ' + data.pack.zipSize : '');
-    } else {
-      allRow.hidden = true;
-    }
+    packs.forEach(function (p) {
+      tokens[p.slug] = p.token;
 
-    list.textContent = '';
-    (data.tracks || []).forEach(function (t, i) {
-      var li = el('li', 'pk-row');
-      li.dataset.id = t.id;
+      var sec = el('section', 'pk-sec');
 
-      var btn = el('button', 'pk-play');
-      btn.type = 'button';
-      btn.setAttribute('aria-label', 'Play ' + t.title);
-      btn.appendChild(el('i', null, '▶'));
-      btn.addEventListener('click', function () { toggle(t, li, btn); });
+      // one pack heading per section, so several packs read as separate things
+      var head = el('div', 'pk-sec-head');
+      head.appendChild(el('h2', 'pk-sec-t', p.title || p.slug));
+      if (p.note) head.appendChild(el('p', 'pk-sec-n', p.note));
+      sec.appendChild(head);
 
-      var n = el('span', 'pk-n', String(i + 1).padStart(2, '0'));
+      if (p.hasZip) {
+        var all = el('div', 'pk-all');
+        var left = el('div');
+        left.appendChild(el('span', 'pk-all-t', 'The whole pack'));
+        left.appendChild(el('span', 'pk-all-m',
+          (p.tracks || []).length + ' tracks' + (p.zipSize ? '  ·  ' + p.zipSize : '')));
+        all.appendChild(left);
+        var ab = el('button', 'pk-btn', 'Download all');
+        ab.type = 'button';
+        ab.addEventListener('click', function () { askEmail({ id: 'all', title: p.title }, p.slug); });
+        all.appendChild(ab);
+        sec.appendChild(all);
+      }
 
-      var mid = el('div', 'pk-mid');
-      mid.appendChild(el('span', 'pk-t', t.title));
-      var meta = [t.artist, t.note].filter(Boolean).join('  ·  ');
-      if (meta) mid.appendChild(el('span', 'pk-meta', meta));
+      var list = el('ol', 'pk-list');
+      (p.tracks || []).forEach(function (t, i) { list.appendChild(row(t, i, p.slug)); });
+      sec.appendChild(list);
 
-      var dur = el('span', 'pk-d', t.duration || '');
-
-      var dl = el('button', 'pk-dl', 'Download');
-      dl.type = 'button';
-      dl.addEventListener('click', function () { askEmail(t); });
-
-      var bar = el('div', 'pk-bar');
-      bar.appendChild(el('b'));
-      bar.appendChild(el('i'));                       // drag knob
-      bar.tabIndex = 0;
-      bar.setAttribute('role', 'slider');
-      bar.setAttribute('aria-label', 'Scrub ' + t.title);
-      wireScrub(bar, t);
-
-      li.appendChild(n);
-      li.appendChild(btn);
-      li.appendChild(mid);
-      li.appendChild(dur);
-      li.appendChild(dl);
-      li.appendChild(bar);
-      list.appendChild(li);
+      body.appendChild(sec);
     });
+
+    $('#pk-foot').hidden = false;
+  }
+
+  function row(t, i, packSlug) {
+    var li = el('li', 'pk-row');
+    li.dataset.id = t.id;
+    li.dataset.pack = packSlug;
+
+    // the index IS the play control: it becomes a triangle on hover, pause while playing
+    var btn = el('button', 'pk-play');
+    btn.type = 'button';
+    btn.setAttribute('aria-label', 'Play ' + t.title);
+    btn.appendChild(el('span', 'pk-num', String(i + 1).padStart(2, '0')));
+    btn.appendChild(el('span', 'pk-glyph', '▶'));
+    btn.addEventListener('click', function () { toggle(t, packSlug, li, btn); });
+
+    var mid = el('div', 'pk-mid');
+    mid.appendChild(el('span', 'pk-t', t.title));
+    var meta = [t.artist, t.note].filter(Boolean).join('  ·  ');
+    if (meta) mid.appendChild(el('span', 'pk-meta', meta));
+
+    var dur = el('span', 'pk-d', t.duration || '');
+
+    // a down arrow, not the word DOWNLOAD in a box
+    var dl = el('button', 'pk-dl', '↓');
+    dl.type = 'button';
+    dl.setAttribute('aria-label', 'Download ' + t.title);
+    dl.addEventListener('click', function () { askEmail(t, packSlug); });
+
+    var bar = el('div', 'pk-bar');
+    bar.appendChild(el('b'));
+    bar.appendChild(el('i'));
+    bar.tabIndex = 0;
+    bar.setAttribute('role', 'slider');
+    bar.setAttribute('aria-label', 'Scrub ' + t.title);
+    wireScrub(bar, t, packSlug);
+
+    li.appendChild(btn);
+    li.appendChild(mid);
+    li.appendChild(dur);
+    li.appendChild(dl);
+    li.appendChild(bar);
+    return li;
   }
 
   /* ---------- preview ---------- */
 
-  function toggle(t, li, btn) {
-    if (playingId === t.id) {
-      if (audio.paused) { play(btn); } else { audio.pause(); setGlyph(btn, false); li.classList.remove('playing'); }
+  function rowOf(t) {
+    return $('.pk-row[data-id="' + t.id + '"][data-pack="' + t.pack + '"]');
+  }
+
+  function clearAll() {
+    $$('.pk-row.playing').forEach(function (r) {
+      r.classList.remove('playing');
+      var g = $('.pk-glyph', r); if (g) g.textContent = '▶';
+      var bar = $('.pk-bar', r); if (bar) paint(bar, 0);
+    });
+  }
+
+  function toggle(t, packSlug, li, btn) {
+    if (playing && playing.id === t.id && playing.pack === packSlug) {
+      if (audio.paused) { play(btn); }
+      else { audio.pause(); setGlyph(btn, false); }
       return;
     }
-    // switching track
-    document.querySelectorAll('.pk-row.playing').forEach(function (r) {
-      r.classList.remove('playing');
-      var b = $('.pk-play', r); if (b) setGlyph(b, false);
-      var pb = $('.pk-bar', r); if (pb) paint(pb, 0);
-    });
-    playingId = t.id;
-    audio.src = API + '/stream?track=' + encodeURIComponent(t.id) + '&t=' + encodeURIComponent(token);
+    clearAll();
+    playing = { id: t.id, pack: packSlug };
+    audio.src = API + '/stream?track=' + encodeURIComponent(t.id) +
+      '&t=' + encodeURIComponent(tokens[packSlug] || '');
     li.classList.add('playing');
     play(btn);
   }
 
-  /* Click or drag anywhere on the bar to move through the track.
-   * Pointer events cover mouse, trackpad and touch in one path; setPointerCapture
-   * keeps the drag alive when the finger leaves the 18px strip. */
-  var dragging = null;
+  function setGlyph(btn, on) {
+    var g = $('.pk-glyph', btn);
+    if (g) g.textContent = on ? '❚❚' : '▶';
+  }
+
+  function play(btn) {
+    var p = audio.play();
+    if (p && p.catch) {
+      p.then(function () { setGlyph(btn, true); }).catch(function (err) {
+        // 🚨 A rejected play() is a browser gesture rule, not a broken file.
+        setGlyph(btn, false);
+      });
+    } else {
+      setGlyph(btn, true);
+    }
+  }
+
+  /* ---------- scrub ---------- */
 
   function ratioFrom(bar, clientX) {
     var r = bar.getBoundingClientRect();
@@ -171,34 +217,35 @@ var slug = params.get('p') || location.hash.replace('#', '') || 'pack-3';
     $('i', bar).style.left = pct;
   }
 
-  function wireScrub(bar, t) {
+  function isLive(t, packSlug) {
+    return playing && playing.id === t.id && playing.pack === packSlug && audio.duration;
+  }
+
+  function wireScrub(bar, t, packSlug) {
     bar.addEventListener('pointerdown', function (e) {
-      if (playingId !== t.id || !audio.duration) return;
+      if (!isLive(t, packSlug)) return;
       e.preventDefault();
-      dragging = { bar: bar, id: t.id };
+      dragging = bar;
       bar.classList.add('dragging');
-      bar.setPointerCapture(e.pointerId);
+      try { bar.setPointerCapture(e.pointerId); } catch (_) {}
       paint(bar, ratioFrom(bar, e.clientX));
     });
-
     bar.addEventListener('pointermove', function (e) {
-      if (!dragging || dragging.bar !== bar) return;
+      if (dragging !== bar) return;
       paint(bar, ratioFrom(bar, e.clientX));
     });
-
     function release(e) {
-      if (!dragging || dragging.bar !== bar) return;
+      if (dragging !== bar) return;
       var ratio = ratioFrom(bar, e.clientX);
       bar.classList.remove('dragging');
       dragging = null;
-      // 🚨 Seek on RELEASE, not on every move: each seek is a fresh Range request.
+      // 🚨 Seek on RELEASE: each seek is a fresh Range request.
       if (audio.duration) audio.currentTime = ratio * audio.duration;
     }
     bar.addEventListener('pointerup', release);
     bar.addEventListener('pointercancel', release);
-
     bar.addEventListener('keydown', function (e) {
-      if (playingId !== t.id || !audio.duration) return;
+      if (!isLive(t, packSlug)) return;
       var step = { ArrowRight: 10, ArrowLeft: -10, PageUp: 30, PageDown: -30 }[e.key];
       if (e.key === 'Home') step = -audio.currentTime;
       if (step === undefined) return;
@@ -207,65 +254,32 @@ var slug = params.get('p') || location.hash.replace('#', '') || 'pack-3';
     });
   }
 
-  function setGlyph(btn, playing) {
-    var i = btn.firstElementChild;
-    if (i) i.textContent = playing ? '❚❚' : '▶';
-  }
-
-  function play(btn) {
-    var p = audio.play();
-    if (p && p.catch) {
-      p.then(function () { setGlyph(btn, true); }).catch(function (err) {
-        // 🚨 A rejected play() is a browser gesture rule, not a broken file.
-        // Leave the row alone so a second tap works.
-        setGlyph(btn, false);
-        if (err && err.name !== 'NotAllowedError') {
-          showErr(gateErr, 'Could not play that preview.');
-        }
-      });
-    } else {
-      setGlyph(btn, true);
-    }
-  }
-
   audio.addEventListener('timeupdate', function () {
-    if (!playingId || !audio.duration) return;
-    if (dragging) return;                 // his finger wins over the clock
-    var row = list.querySelector('.pk-row[data-id="' + playingId + '"]');
+    if (!playing || !audio.duration || dragging) return;   // his finger wins over the clock
+    var row = rowOf(playing);
     if (!row) return;
     var bar = $('.pk-bar', row);
     if (bar) paint(bar, audio.currentTime / audio.duration);
   });
 
-  audio.addEventListener('ended', function () {
-    var row = list.querySelector('.pk-row[data-id="' + playingId + '"]');
-    if (row) {
-      row.classList.remove('playing');
-      var b = $('.pk-play', row); if (b) setGlyph(b, false);
-      var pb = $('.pk-bar', row); if (pb) paint(pb, 0);
-    }
-    playingId = null;
-  });
+  audio.addEventListener('ended', function () { clearAll(); playing = null; });
 
   /* ---------- download ---------- */
 
   var pending = null;
 
-  function askEmail(t) {
-    pending = t;
+  function askEmail(t, packSlug) {
+    pending = { track: t.id, pack: packSlug };
     modalTrack.textContent = t.title;
     showErr(modalErr, '');
     modal.hidden = false;
     setTimeout(function () { $('#email').focus(); }, 30);
   }
 
-  $('#all-dl').addEventListener('click', function () {
-    askEmail({ id: 'all', title: 'The whole pack' });
-  });
-
-  $('#cancel').addEventListener('click', function () { modal.hidden = true; pending = null; });
-  modal.addEventListener('click', function (e) { if (e.target === modal) { modal.hidden = true; pending = null; } });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !modal.hidden) { modal.hidden = true; pending = null; } });
+  function closeModal() { modal.hidden = true; pending = null; }
+  $('#cancel').addEventListener('click', closeModal);
+  modal.addEventListener('click', function (e) { if (e.target === modal) closeModal(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !modal.hidden) closeModal(); });
 
   $('#email-form').addEventListener('submit', function (e) {
     e.preventDefault();
@@ -278,20 +292,18 @@ var slug = params.get('p') || location.hash.replace('#', '') || 'pack-3';
     fetch(API + '/download', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ track: pending.id, email: email, token: token }),
+      body: JSON.stringify({ track: pending.track, email: email, token: tokens[pending.pack] }),
     })
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
       .then(function (res) {
         if (!res.ok) throw new Error(res.d.error || 'Could not start the download.');
-        // Navigating to the one-shot URL starts the file; the page stays put.
         var a = document.createElement('a');
         a.href = API + res.d.url;
         a.rel = 'noopener';
         document.body.appendChild(a);
         a.click();
         a.remove();
-        modal.hidden = true;
-        pending = null;
+        closeModal();
       })
       .catch(function (err) { showErr(modalErr, err.message); })
       .finally(function () {
@@ -303,16 +315,22 @@ var slug = params.get('p') || location.hash.replace('#', '') || 'pack-3';
   /* ---------- a refresh should not re-ask ---------- */
 
   (function resume() {
-    var saved = null;
-    try { saved = sessionStorage.getItem('pk:' + slug); } catch (_) {}
-    if (!saved) return;
-    fetch(API + '/session?t=' + encodeURIComponent(saved))
+    var pw = null;
+    try { pw = sessionStorage.getItem('pk:key'); } catch (_) {}
+    if (!pw) return;
+    fetch(API + '/unlock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(slug ? { pack: slug, password: pw } : { password: pw }),
+    })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
-        if (!d) { try { sessionStorage.removeItem('pk:' + slug); } catch (_) {} return; }
-        token = saved;
-        render(d);
+        if (!d) { try { sessionStorage.removeItem('pk:key'); } catch (_) {} return; }
+        render(d.packs || [{
+          slug: d.pack.slug, title: d.pack.title, note: d.pack.note,
+          hasZip: d.pack.hasZip, zipSize: d.pack.zipSize, tracks: d.tracks, token: d.token,
+        }]);
       })
-      .catch(function () { /* stay on the gate; they can just type it again */ });
+      .catch(function () {});
   })();
 })();
