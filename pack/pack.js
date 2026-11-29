@@ -12,7 +12,7 @@
   'use strict';
 
   var LOCAL = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
-  var API = LOCAL ? 'http://127.0.0.1:8787' : 'https://rda-packs.likewter.workers.dev';
+  var API = LOCAL ? 'http://127.0.0.1:8787' : 'https://rda-packs.likewater.workers.dev';
 
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
