@@ -547,13 +547,6 @@ body.shot .p-hero{min-height:0}
   text-transform:uppercase;cursor:pointer;padding:12px 0}
 .pk-cancel:hover{color:var(--gold)}
 
-/* whole-pack download, above the track list */
-.pk-all{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;
-  margin-top:var(--stack);padding:18px 20px;border:1px solid var(--line);background:var(--ink)}
-.pk-all[hidden]{display:none}
-.pk-all-t{display:block;font-weight:500;font-size:16px;line-height:1.4}
-.pk-all-m{display:block;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--paper-2);margin-top:5px}
-
 /* owner page: his packs + the download log */
 .pk-h2{font-family:var(--sub);font-weight:500;font-size:clamp(19px,2vw,23px);letter-spacing:-.01em;
   margin:0;padding-top:6px}

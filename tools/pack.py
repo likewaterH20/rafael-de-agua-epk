@@ -134,12 +134,19 @@ def cmd_add(slug, path, title=None, note=None):
     if not os.path.isfile(path):
         sys.exit(f"No such file: {path}")
     title = title or os.path.splitext(os.path.basename(path))[0]
-    base = slugify(title)
     ext = os.path.splitext(path)[1].lower() or ".wav"
+
+    # 🚨 The variant goes in the FILENAME, not just the on-screen note. Otherwise
+    # a writer who takes both versions of a song ends up with two files called
+    # the same thing, and the pack zip silently drops one.
+    variant = next((v for v in ("Vocals", "Instrumental", "Beat", "Demo", "Banger")
+                    if note and v in note), None)
+    label = f"{title} ({variant})" if variant else title
+    base = slugify(label)
 
     preview_key = f"{slug}/preview/{base}.mp3"
     master_key = f"{slug}/master/{base}{ext}"
-    master_name = f"{title}{ext}"
+    master_name = f"{label}{ext}"
 
     tmp = os.path.join("/tmp", f"pk-{base}.mp3")
     print(f"\n{title}")
@@ -185,6 +192,19 @@ def cmd_zip(slug):
     zip_path = os.path.join("/tmp", f"{slug}.zip")
 
     print(f"\nBuilding {nice} — {len(rows)} tracks")
+    # 🚨 Two versions of a song (instrumental + vocals) share a title, so their
+    # filenames collide. zipfile writes BOTH silently and the person unzipping
+    # loses one. Guarantee unique entry names before anything is written.
+    seen = {}
+    for r in rows:
+        name = r["master_name"]
+        if name in seen:
+            seen[name] += 1
+            base, ext = os.path.splitext(name)
+            r["master_name"] = f"{base} ({seen[name]}){ext}"
+        else:
+            seen[name] = 1
+
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as z:
         for i, r in enumerate(rows, 1):
             local = os.path.join(tmpdir, r["master_name"])
