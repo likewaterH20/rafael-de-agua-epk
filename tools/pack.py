@@ -6,6 +6,7 @@ Rafael De Agua — manage the private music packs.
   python3 tools/pack.py add  <slug> <audio-file> ["Track title"] ["note, e.g. 124 BPM · Am"]
   python3 tools/pack.py zip  <slug>                 # build the "download whole pack" archive
   python3 tools/pack.py rm   <slug>                 # delete a pack AND its audio
+  python3 tools/pack.py usage                       # how much of the 10 GB free tier is used
   python3 tools/pack.py list [slug]
   python3 tools/pack.py log
   python3 tools/pack.py passwd <slug> "new password"
@@ -170,6 +171,7 @@ def cmd_add(slug, path, title=None, note=None):
         [slug, title, note, duration_of(path), preview_key, master_key, master_name, nxt],
     )
     print(f"  added to pack '{slug}' as #{nxt}")
+    cmd_usage(quiet=True)          # warns by itself once past 75% of the free tier
 
 
 def cmd_zip(slug):
@@ -253,6 +255,43 @@ def cmd_rm(slug):
     print(f"Pack '{slug}' is gone. Its link now fails like any bad password.")
 
 
+FREE_TIER_GB = 10          # R2 Standard free allowance per month
+WARN_AT = 0.75             # shout once three quarters of it is used
+
+
+def _usage_bytes():
+    """Total bytes stored, summed from the bucket listing."""
+    r = run(["npx", "wrangler", "r2", "bucket", "info", BUCKET, REMOTE])
+    m = re.search(r"([\d.]+)\s*(KB|MB|GB|TB)", r.stdout or "")
+    if m:
+        mult = {"KB": 1024, "MB": 1048576, "GB": 1073741824, "TB": 1099511627776}[m.group(2)]
+        return int(float(m.group(1)) * mult)
+    return None
+
+
+def cmd_usage(quiet=False):
+    """How much of the free tier is gone. 🚨 He asked to be told before 10 GB."""
+    total = _usage_bytes()
+    if total is None:
+        if not quiet:
+            print("Could not read the bucket size.")
+        return 0.0
+    gb = total / 1073741824
+    frac = gb / FREE_TIER_GB
+    if not quiet:
+        bar = "█" * int(frac * 30) + "·" * (30 - int(frac * 30))
+        print(f"\n  {bar}")
+        print(f"  {gb:.2f} GB of {FREE_TIER_GB} GB free tier  ({frac*100:.1f}%)")
+    if frac >= WARN_AT:
+        print(f"\n  🚨 {gb:.2f} GB used of {FREE_TIER_GB} GB. Past {FREE_TIER_GB} GB "
+              f"Cloudflare starts charging $0.015 per GB per month.")
+        print("     Delete a pack with:  python3 tools/pack.py rm <slug>")
+    elif not quiet:
+        left_mb = (FREE_TIER_GB - gb) * 1024
+        print(f"  Room for about {left_mb/450:.0f} more packs this size. Nothing to pay.\n")
+    return frac
+
+
 def cmd_list(slug=None):
     if slug:
         rows = d1("SELECT id,sort,title,duration,note FROM tracks WHERE pack=? ORDER BY sort,id", [slug])
@@ -284,7 +323,7 @@ def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     cmd, args = sys.argv[1], sys.argv[2:]
-    fns = {"new": cmd_new, "add": cmd_add, "zip": cmd_zip, "rm": cmd_rm, "list": cmd_list, "log": cmd_log, "passwd": cmd_passwd}
+    fns = {"new": cmd_new, "add": cmd_add, "zip": cmd_zip, "rm": cmd_rm, "usage": cmd_usage, "list": cmd_list, "log": cmd_log, "passwd": cmd_passwd}
     if cmd not in fns:
         sys.exit(__doc__)
     try:

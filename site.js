@@ -3,6 +3,20 @@
   const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
   const audioRef={a:null};
 
+  /* contact address.
+     🚨 The address is NOT in the HTML. Harvesters read source, not the rendered
+     DOM, so assembling it here keeps it off the page for them while a real
+     visitor sees a normal mailto link. The visible fallback is "name [at] domain",
+     which still works with JS off and does not match a user@domain regex. */
+  $$('[data-mail]').forEach(a=>{
+    const bits=(a.dataset.mail||'').split('|');
+    if(bits.length<2) return;
+    const addr=bits[0]+String.fromCharCode(64)+bits[1];
+    a.textContent=addr;
+    a.href='mailto:'+addr+(bits[2]?'?subject='+encodeURIComponent(bits[2]):'');
+    a.removeAttribute('data-mail');
+  });
+
   // nav state
   const nav=$('.nav');
 

@@ -11,7 +11,7 @@ bucket_name = "rda-packs"
 [[d1_databases]]
 binding = "DB"
 database_name = "rda-packs"
-database_id = "local-dev-placeholder"
+database_id = "ea987ca1-a623-4ecb-97cf-26f32fc8620d"
 
 # Secrets are NOT here. Set them once, after the first deploy:
 #   npx wrangler secret put TOKEN_SECRET
