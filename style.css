@@ -480,10 +480,22 @@ body.shot .p-hero{min-height:0}
   font-size:11px;letter-spacing:.2em;text-transform:uppercase;cursor:pointer;white-space:nowrap;
   transition:border-color .25s,color .25s}
 .pk-dl:hover{border-color:var(--gold);color:var(--gold)}
-/* progress hairline, only visible on the playing row */
-.pk-bar{position:absolute;left:0;right:0;bottom:-1px;height:1px;background:transparent}
-.pk-row.playing .pk-bar{background:rgba(230,178,77,.18)}
-.pk-bar b{display:block;height:100%;width:0;background:var(--gold);transition:width .2s linear}
+/* Scrub bar. A 1px line you can actually grab, so the hit area is 18px tall.
+   🚨 box-sizing:border-box is global: a 1px height with padding would give a
+   ZERO-height content box that paints nothing. The hit zone owns the height and
+   the visible line is drawn inside it with ::before. */
+.pk-bar{position:absolute;left:0;right:0;bottom:-9px;height:18px;background:none;
+  pointer-events:none;opacity:0;transition:opacity .2s;touch-action:none;z-index:2}
+.pk-row.playing .pk-bar{pointer-events:auto;opacity:1;cursor:pointer}
+.pk-bar::before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;
+  background:rgba(230,178,77,.2);transform:translateY(-50%)}
+.pk-bar b{position:absolute;left:0;top:50%;height:1px;width:0;background:var(--gold);
+  transform:translateY(-50%);transition:width .12s linear}
+.pk-bar i{position:absolute;top:50%;left:0;width:9px;height:9px;margin:-5px 0 0 -4px;
+  border-radius:50%;background:var(--gold);opacity:0;transition:opacity .2s}
+.pk-bar:hover i,.pk-bar.dragging i,.pk-bar:focus-visible i{opacity:1}
+.pk-bar.dragging b{transition:none}
+.pk-bar:focus-visible{outline:1px solid var(--gold);outline-offset:3px}
 .pk-foot{font-size:13px;line-height:1.6;color:var(--paper-2);max-width:54ch}
 
 @media (max-width:640px){

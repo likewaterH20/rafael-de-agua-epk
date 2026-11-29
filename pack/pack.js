@@ -20,7 +20,9 @@
 
   // ?p=slug, or /pack/#slug, defaulting to the one pack most links will use.
   var params = new URLSearchParams(location.search);
-  var slug = params.get('p') || location.hash.replace('#', '') || 'kpop-1';
+  // 🚨 Must name a pack that EXISTS. This defaulted to a pack that had been
+// deleted, so even a bare /pack/ failed and looked like a bad password.
+var slug = params.get('p') || location.hash.replace('#', '') || 'pack-3';
 
   var token = null;
   var audio = new Audio();
@@ -118,6 +120,11 @@
 
       var bar = el('div', 'pk-bar');
       bar.appendChild(el('b'));
+      bar.appendChild(el('i'));                       // drag knob
+      bar.tabIndex = 0;
+      bar.setAttribute('role', 'slider');
+      bar.setAttribute('aria-label', 'Scrub ' + t.title);
+      wireScrub(bar, t);
 
       li.appendChild(n);
       li.appendChild(btn);
@@ -140,12 +147,64 @@
     document.querySelectorAll('.pk-row.playing').forEach(function (r) {
       r.classList.remove('playing');
       var b = $('.pk-play', r); if (b) setGlyph(b, false);
-      var f = $('.pk-bar b', r); if (f) f.style.width = '0%';
+      var pb = $('.pk-bar', r); if (pb) paint(pb, 0);
     });
     playingId = t.id;
     audio.src = API + '/stream?track=' + encodeURIComponent(t.id) + '&t=' + encodeURIComponent(token);
     li.classList.add('playing');
     play(btn);
+  }
+
+  /* Click or drag anywhere on the bar to move through the track.
+   * Pointer events cover mouse, trackpad and touch in one path; setPointerCapture
+   * keeps the drag alive when the finger leaves the 18px strip. */
+  var dragging = null;
+
+  function ratioFrom(bar, clientX) {
+    var r = bar.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (clientX - r.left) / r.width));
+  }
+
+  function paint(bar, ratio) {
+    var pct = ratio * 100 + '%';
+    $('b', bar).style.width = pct;
+    $('i', bar).style.left = pct;
+  }
+
+  function wireScrub(bar, t) {
+    bar.addEventListener('pointerdown', function (e) {
+      if (playingId !== t.id || !audio.duration) return;
+      e.preventDefault();
+      dragging = { bar: bar, id: t.id };
+      bar.classList.add('dragging');
+      bar.setPointerCapture(e.pointerId);
+      paint(bar, ratioFrom(bar, e.clientX));
+    });
+
+    bar.addEventListener('pointermove', function (e) {
+      if (!dragging || dragging.bar !== bar) return;
+      paint(bar, ratioFrom(bar, e.clientX));
+    });
+
+    function release(e) {
+      if (!dragging || dragging.bar !== bar) return;
+      var ratio = ratioFrom(bar, e.clientX);
+      bar.classList.remove('dragging');
+      dragging = null;
+      // 🚨 Seek on RELEASE, not on every move: each seek is a fresh Range request.
+      if (audio.duration) audio.currentTime = ratio * audio.duration;
+    }
+    bar.addEventListener('pointerup', release);
+    bar.addEventListener('pointercancel', release);
+
+    bar.addEventListener('keydown', function (e) {
+      if (playingId !== t.id || !audio.duration) return;
+      var step = { ArrowRight: 10, ArrowLeft: -10, PageUp: 30, PageDown: -30 }[e.key];
+      if (e.key === 'Home') step = -audio.currentTime;
+      if (step === undefined) return;
+      e.preventDefault();
+      audio.currentTime = Math.min(audio.duration, Math.max(0, audio.currentTime + step));
+    });
   }
 
   function setGlyph(btn, playing) {
@@ -171,10 +230,11 @@
 
   audio.addEventListener('timeupdate', function () {
     if (!playingId || !audio.duration) return;
+    if (dragging) return;                 // his finger wins over the clock
     var row = list.querySelector('.pk-row[data-id="' + playingId + '"]');
     if (!row) return;
-    var fill = $('.pk-bar b', row);
-    if (fill) fill.style.width = (audio.currentTime / audio.duration) * 100 + '%';
+    var bar = $('.pk-bar', row);
+    if (bar) paint(bar, audio.currentTime / audio.duration);
   });
 
   audio.addEventListener('ended', function () {
@@ -182,7 +242,7 @@
     if (row) {
       row.classList.remove('playing');
       var b = $('.pk-play', row); if (b) setGlyph(b, false);
-      var f = $('.pk-bar b', row); if (f) f.style.width = '0%';
+      var pb = $('.pk-bar', row); if (pb) paint(pb, 0);
     }
     playingId = null;
   });

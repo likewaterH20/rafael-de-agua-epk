@@ -22,10 +22,14 @@ import sys
 
 DESKTOP = os.path.expanduser("~/Desktop/THe K-Pop (WINGMAN)/MUSIC PACKS")
 
+# 🚨 Pack 1 is deliberately absent: "i only wanted pack 2 and 3 up".
+# The folder is still on his Desktop; add the line back if he changes his mind.
+# 🚨 No "K-Pop" in the titles or the slugs: "you put K pop in the title i dont
+# want that". The slug is in the URL a songwriter sees, so it matters as much as
+# the title. Source folders keep their own names; only what he ships is renamed.
 PACKS = [
-    ("music pack 1", "kpop-1", "K-Pop Pack 1"),
-    ("music pack 2 (november)", "kpop-2", "K-Pop Pack 2 — November"),
-    ("Music Pack 3 (november29)", "kpop-3", "K-Pop Pack 3 — November 29"),
+    ("music pack 2 (november)", "pack-2", "Pack 2 — November"),
+    ("Music Pack 3 (november29)", "pack-3", "Pack 3 — November 29"),
 ]
 
 AUDIO = (".wav", ".mp3", ".aiff", ".aif", ".m4a", ".flac")

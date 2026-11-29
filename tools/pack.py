@@ -5,6 +5,7 @@ Rafael De Agua — manage the private music packs.
   python3 tools/pack.py new  <slug> "Pack title" "password" ["note shown to them"]
   python3 tools/pack.py add  <slug> <audio-file> ["Track title"] ["note, e.g. 124 BPM · Am"]
   python3 tools/pack.py zip  <slug>                 # build the "download whole pack" archive
+  python3 tools/pack.py rm   <slug>                 # delete a pack AND its audio
   python3 tools/pack.py list [slug]
   python3 tools/pack.py log
   python3 tools/pack.py passwd <slug> "new password"
@@ -209,6 +210,29 @@ def cmd_zip(slug):
     print(f"\nWhole-pack download ready: {name}  ({human})")
 
 
+def cmd_rm(slug):
+    """Remove a pack: its R2 objects, its tracks, and the pack row.
+
+    Deleting only the database rows leaves the audio sitting in the bucket,
+    unreachable but still stored and still his to pay for one day.
+    """
+    rows = d1("SELECT preview_key, master_key FROM tracks WHERE pack=?", [slug])
+    pack = d1("SELECT zip_key FROM packs WHERE slug=?", [slug])
+    keys = []
+    for r in rows:
+        keys += [r["preview_key"], r["master_key"]]
+    if pack and pack[0].get("zip_key"):
+        keys.append(pack[0]["zip_key"])
+
+    print(f"\nRemoving '{slug}': {len(rows)} tracks, {len(keys)} files")
+    for k in keys:
+        d = run(["npx", "wrangler", "r2", "object", "delete", f"{BUCKET}/{k}", REMOTE])
+        print(("  deleted  " if d.returncode == 0 else "  FAILED   ") + k)
+    d1("DELETE FROM tracks WHERE pack=?", [slug])
+    d1("DELETE FROM packs WHERE slug=?", [slug])
+    print(f"Pack '{slug}' is gone. Its link now fails like any bad password.")
+
+
 def cmd_list(slug=None):
     if slug:
         rows = d1("SELECT id,sort,title,duration,note FROM tracks WHERE pack=? ORDER BY sort,id", [slug])
@@ -240,7 +264,7 @@ def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     cmd, args = sys.argv[1], sys.argv[2:]
-    fns = {"new": cmd_new, "add": cmd_add, "zip": cmd_zip, "list": cmd_list, "log": cmd_log, "passwd": cmd_passwd}
+    fns = {"new": cmd_new, "add": cmd_add, "zip": cmd_zip, "rm": cmd_rm, "list": cmd_list, "log": cmd_log, "passwd": cmd_passwd}
     if cmd not in fns:
         sys.exit(__doc__)
     try:
