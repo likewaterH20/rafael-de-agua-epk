@@ -567,3 +567,12 @@ body.shot .p-hero{min-height:0}
 .pk-log tr:first-child td{border-top:0}
 .pk-log-when,.pk-log-where{color:var(--paper-2);white-space:nowrap;font-size:13px}
 .pk-log-em{color:var(--gold);white-space:nowrap}
+
+/* vocal take: a quiet text toggle on the meta line, and an indented sub-row */
+.pk-vox{background:none;border:0;padding:0;cursor:pointer;color:var(--gold);
+  font:inherit;font-size:12px;letter-spacing:.04em;opacity:.8;transition:opacity .2s}
+.pk-vox:hover,.pk-vox:focus-visible{opacity:1;text-decoration:underline}
+.pk-row.pk-sub{padding-left:26px;border-bottom-style:dashed}
+.pk-row.pk-sub[hidden]{display:none}
+.pk-row.pk-sub .pk-t{font-size:15px;color:var(--paper-2)}
+.pk-row.pk-sub.playing .pk-t{color:var(--gold)}

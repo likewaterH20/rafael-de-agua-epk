@@ -112,7 +112,9 @@
       }
 
       var list = el('ol', 'pk-list');
-      (p.tracks || []).forEach(function (t, i) { list.appendChild(row(t, i, p.slug)); });
+      group(p.tracks || []).forEach(function (g, i) {
+        list.appendChild(row(g.lead, i, p.slug, g.alt));
+      });
       sec.appendChild(list);
 
       body.appendChild(sec);
@@ -121,7 +123,35 @@
     $('#pk-foot').hidden = false;
   }
 
-  function row(t, i, packSlug) {
+  /* One entry per SONG. Two tracks sharing a title are one song in two forms:
+   * the instrumental leads, the vocal take hides behind a toggle. A song with no
+   * second version is unchanged, so a closed row looks like any other row. */
+  function isVocal(t) { return /\bvocals?\b/i.test(t.note || ''); }
+
+  function group(tracks) {
+    var byTitle = {}, order = [];
+    tracks.forEach(function (t) {
+      var k = (t.title || '').toLowerCase();
+      if (!byTitle[k]) { byTitle[k] = []; order.push(k); }
+      byTitle[k].push(t);
+    });
+    return order.map(function (k) {
+      var list = byTitle[k];
+      if (list.length < 2) return { lead: list[0], alt: null };
+      var vocal = list.filter(isVocal)[0];
+      var other = list.filter(function (t) { return t !== vocal; })[0];
+      // if nothing is marked Vocals, leave them both as plain rows
+      return vocal ? { lead: other, alt: vocal } : { lead: list[0], alt: list[1] };
+    });
+  }
+
+  /* "142 BPM · G major · Instrumental" -> "142 BPM · G major" once the toggle
+     already says the other version exists. */
+  function trimVariant(note) {
+    return (note || '').replace(/\s*·\s*(Instrumental|Vocals?)\s*$/i, '');
+  }
+
+  function row(t, i, packSlug, alt) {
     var li = el('li', 'pk-row');
     li.dataset.id = t.id;
     li.dataset.pack = packSlug;
@@ -130,14 +160,20 @@
     var btn = el('button', 'pk-play');
     btn.type = 'button';
     btn.setAttribute('aria-label', 'Play ' + t.title);
-    btn.appendChild(el('span', 'pk-num', String(i + 1).padStart(2, '0')));
+    btn.appendChild(el('span', 'pk-num', i === null ? '' : String(i + 1).padStart(2, '0')));
     btn.appendChild(el('span', 'pk-glyph', '▶'));
     btn.addEventListener('click', function () { toggle(t, packSlug, li, btn); });
 
     var mid = el('div', 'pk-mid');
     mid.appendChild(el('span', 'pk-t', t.title));
-    var meta = [t.artist, t.note].filter(Boolean).join('  ·  ');
-    if (meta) mid.appendChild(el('span', 'pk-meta', meta));
+    var noteText = alt ? trimVariant(t.note) : t.note;
+    var meta = [t.artist, noteText].filter(Boolean).join('  ·  ');
+    var metaEl = null;
+    if (meta || alt) {
+      metaEl = el('span', 'pk-meta');
+      if (meta) metaEl.appendChild(document.createTextNode(meta));
+      mid.appendChild(metaEl);
+    }
 
     var dur = el('span', 'pk-d', t.duration || '');
 
@@ -160,7 +196,35 @@
     li.appendChild(dur);
     li.appendChild(dl);
     li.appendChild(bar);
-    return li;
+
+    if (!alt) return li;
+
+    // the vocal take: a sub-row revealed by a text toggle on the meta line
+    var sub = row(alt, null, packSlug, null);
+    sub.classList.add('pk-sub');
+    sub.hidden = true;
+    $('.pk-meta', sub).textContent = 'Vocals';
+
+    var tog = el('button', 'pk-vox');
+    tog.type = 'button';
+    tog.setAttribute('aria-expanded', 'false');
+    tog.textContent = '+ vocals';
+    tog.addEventListener('click', function () {
+      var open = sub.hidden;
+      sub.hidden = !open;
+      tog.textContent = open ? '\u2212 vocals' : '+ vocals';
+      tog.setAttribute('aria-expanded', String(open));
+      if (!open && playing && playing.id === alt.id) { audio.pause(); clearAll(); playing = null; }
+    });
+    if (metaEl) {
+      if (meta) metaEl.appendChild(document.createTextNode('  \u00b7  '));
+      metaEl.appendChild(tog);
+    }
+
+    var wrap = document.createDocumentFragment();
+    wrap.appendChild(li);
+    wrap.appendChild(sub);
+    return wrap;
   }
 
   /* ---------- preview ---------- */
