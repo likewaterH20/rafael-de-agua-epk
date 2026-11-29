@@ -161,30 +161,35 @@ async function streamFromR2(request, env, key, { download, filename }) {
 
 /* ---------- routes ---------- */
 
-/* Lockout: 8 wrong guesses from one IP against one pack inside 15 minutes and that
- * pair is frozen for the rest of the window. PBKDF2 already makes each guess slow;
- * this makes a sustained run pointless. */
+/* Lockout: 8 guesses from one IP against one pack inside 15 minutes, then that pair
+ * is frozen for the rest of the window. PBKDF2 already makes each guess slow; this
+ * makes a sustained run pointless.
+ *
+ * 🚨 The counter moves BEFORE the password is checked, in ONE atomic statement.
+ * Reading the count first and incrementing after is a TOCTOU hole: fire 100 requests
+ * together and all 100 read n=0 before any of them writes, so the attacker gets 100
+ * guesses instead of 8. The CASE resets the window in the same statement, so there is
+ * no read-modify-write anywhere in this path.
+ */
 const MAX_TRIES = 8;
 const WINDOW_MIN = 15;
 
-async function tooManyTries(env, ip, pack) {
-  const row = await env.DB.prepare('SELECT n, first FROM attempts WHERE ip = ? AND pack = ?').bind(ip, pack).first();
-  if (!row) return false;
-  const age = (Date.now() - Date.parse(row.first)) / 60000;
-  if (age > WINDOW_MIN) {
-    await env.DB.prepare('DELETE FROM attempts WHERE ip = ? AND pack = ?').bind(ip, pack).run();
-    return false;
-  }
-  return row.n >= MAX_TRIES;
+async function countAttempt(env, ip, pack) {
+  const now = new Date().toISOString();
+  const row = await env.DB.prepare(
+    'INSERT INTO attempts (ip, pack, n, first) VALUES (?1, ?2, 1, ?3) ' +
+      'ON CONFLICT(ip, pack) DO UPDATE SET ' +
+      "  n     = CASE WHEN (julianday(?3) - julianday(first)) * 1440 > ?4 THEN 1   ELSE n + 1 END, " +
+      "  first = CASE WHEN (julianday(?3) - julianday(first)) * 1440 > ?4 THEN ?3  ELSE first END " +
+      'RETURNING n'
+  )
+    .bind(ip, pack, now, WINDOW_MIN)
+    .first();
+  return row ? row.n : 1;
 }
 
-async function noteFailure(env, ip, pack) {
-  await env.DB.prepare(
-    'INSERT INTO attempts (ip, pack, n, first) VALUES (?,?,1,?) ' +
-      'ON CONFLICT(ip, pack) DO UPDATE SET n = n + 1'
-  )
-    .bind(ip, pack, new Date().toISOString())
-    .run();
+function clearAttempts(env, ip, pack) {
+  return env.DB.prepare('DELETE FROM attempts WHERE ip = ? AND pack = ?').bind(ip, pack).run();
 }
 
 async function unlock(request, env, origin) {
@@ -192,7 +197,8 @@ async function unlock(request, env, origin) {
   if (!pack || !password) return json({ error: 'Missing pack or password.' }, 400, origin);
 
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-  if (await tooManyTries(env, ip, pack)) {
+  // Costs this attempt up front, whatever the outcome.
+  if ((await countAttempt(env, ip, pack)) > MAX_TRIES) {
     return json({ error: `Too many tries. Wait ${WINDOW_MIN} minutes.` }, 429, origin);
   }
 
@@ -203,15 +209,11 @@ async function unlock(request, env, origin) {
   // Same message and roughly the same work whether the pack exists or not.
   if (!row) {
     await hashPassword(password, b64url.enc(crypto.getRandomValues(new Uint8Array(16))));
-    await noteFailure(env, ip, pack);
     return json({ error: 'Wrong password.' }, 401, origin);
   }
   const got = await hashPassword(password, row.salt);
-  if (!sameString(got, row.pass_hash)) {
-    await noteFailure(env, ip, pack);
-    return json({ error: 'Wrong password.' }, 401, origin);
-  }
-  await env.DB.prepare('DELETE FROM attempts WHERE ip = ? AND pack = ?').bind(ip, pack).run();
+  if (!sameString(got, row.pass_hash)) return json({ error: 'Wrong password.' }, 401, origin);
+  await clearAttempts(env, ip, pack);
 
   const { results } = await env.DB.prepare(
     'SELECT id, title, artist, note, duration, master_name FROM tracks WHERE pack = ? ORDER BY sort, id'
