@@ -7,7 +7,10 @@ CREATE TABLE IF NOT EXISTS packs (
   note       TEXT,
   salt       TEXT NOT NULL,
   pass_hash  TEXT NOT NULL,
-  created    TEXT NOT NULL
+  created    TEXT NOT NULL,
+  zip_key    TEXT,          -- R2 key of the pre-built whole-pack zip
+  zip_name   TEXT,          -- filename they receive
+  zip_size   TEXT           -- display only, e.g. "293 MB"
 );
 
 CREATE TABLE IF NOT EXISTS tracks (

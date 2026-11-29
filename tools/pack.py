@@ -4,6 +4,7 @@ Rafael De Agua — manage the private music packs.
 
   python3 tools/pack.py new  <slug> "Pack title" "password" ["note shown to them"]
   python3 tools/pack.py add  <slug> <audio-file> ["Track title"] ["note, e.g. 124 BPM · Am"]
+  python3 tools/pack.py zip  <slug>                 # build the "download whole pack" archive
   python3 tools/pack.py list [slug]
   python3 tools/pack.py log
   python3 tools/pack.py passwd <slug> "new password"
@@ -163,6 +164,51 @@ def cmd_add(slug, path, title=None, note=None):
     print(f"  added to pack '{slug}' as #{nxt}")
 
 
+def cmd_zip(slug):
+    """Build the whole-pack zip from the masters already in R2 and upload it.
+
+    🚨 Built here, not in the Worker. Zipping hundreds of MB of WAV inside a request
+    would blow the CPU limit, and the archive never changes between downloads.
+    Stored (no compression): WAV barely compresses and deflating it wastes minutes.
+    """
+    import zipfile
+
+    rows = d1("SELECT title, master_key, master_name FROM tracks WHERE pack=? ORDER BY sort,id", [slug])
+    if not rows:
+        sys.exit(f"No tracks in '{slug}'.")
+    pack = d1("SELECT title FROM packs WHERE slug=?", [slug])
+    nice = pack[0]["title"] if pack else slug
+
+    tmpdir = os.path.join("/tmp", f"packzip-{slug}")
+    os.makedirs(tmpdir, exist_ok=True)
+    zip_path = os.path.join("/tmp", f"{slug}.zip")
+
+    print(f"\nBuilding {nice} — {len(rows)} tracks")
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as z:
+        for i, r in enumerate(rows, 1):
+            local = os.path.join(tmpdir, r["master_name"])
+            g = run(["npx", "wrangler", "r2", "object", "get", f"{BUCKET}/{r['master_key']}",
+                     "--file", local, REMOTE])
+            if g.returncode != 0 or not os.path.isfile(local):
+                sys.exit(f"Could not read {r['master_key']} back from R2:\n" + (g.stderr or g.stdout))
+            z.write(local, arcname=f"{nice}/{r['master_name']}")
+            os.remove(local)
+            print(f"  {i:>2}/{len(rows)}  {r['title']}")
+
+    size = os.path.getsize(zip_path)
+    human = f"{size/1048576:.0f} MB" if size >= 1048576 else f"{size/1024:.0f} KB"
+    key = f"{slug}/{slug}.zip"
+    name = f"{nice}.zip"
+    r2_put(zip_path, key, "application/zip")
+    d1("UPDATE packs SET zip_key=?, zip_name=?, zip_size=? WHERE slug=?", [key, name, human, slug])
+    os.remove(zip_path)
+    try:
+        os.rmdir(tmpdir)
+    except OSError:
+        pass
+    print(f"\nWhole-pack download ready: {name}  ({human})")
+
+
 def cmd_list(slug=None):
     if slug:
         rows = d1("SELECT id,sort,title,duration,note FROM tracks WHERE pack=? ORDER BY sort,id", [slug])
@@ -194,7 +240,7 @@ def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     cmd, args = sys.argv[1], sys.argv[2:]
-    fns = {"new": cmd_new, "add": cmd_add, "list": cmd_list, "log": cmd_log, "passwd": cmd_passwd}
+    fns = {"new": cmd_new, "add": cmd_add, "zip": cmd_zip, "list": cmd_list, "log": cmd_log, "passwd": cmd_passwd}
     if cmd not in fns:
         sys.exit(__doc__)
     try:

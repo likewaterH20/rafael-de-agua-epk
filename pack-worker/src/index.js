@@ -119,6 +119,9 @@ function sameString(a, b) {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
+// One sentence for every failed unlock, whatever the cause.
+const BAD_UNLOCK = 'Wrong password, or this link is no longer valid.';
+
 /* ---------- streaming R2 through the Worker ---------- */
 
 /* Range matters: without it the <audio> element cannot seek, and Safari will not
@@ -202,17 +205,21 @@ async function unlock(request, env, origin) {
     return json({ error: `Too many tries. Wait ${WINDOW_MIN} minutes.` }, 429, origin);
   }
 
-  const row = await env.DB.prepare('SELECT slug, title, note, salt, pass_hash FROM packs WHERE slug = ?')
+  const row = await env.DB.prepare('SELECT slug, title, note, salt, pass_hash, zip_key, zip_size FROM packs WHERE slug = ?')
     .bind(pack)
     .first();
 
   // Same message and roughly the same work whether the pack exists or not.
+  // 🚨 A dead pack and a bad password must be INDISTINGUISHABLE to the caller:
+  // same work, same status, same words. Flagging "this pack does not exist" lets
+  // anyone enumerate the packs by POSTing junk passwords at guessed slugs.
+  // The wording covers both cases so the owner is not misled either.
   if (!row) {
     await hashPassword(password, b64url.enc(crypto.getRandomValues(new Uint8Array(16))));
-    return json({ error: 'Wrong password.' }, 401, origin);
+    return json({ error: BAD_UNLOCK }, 401, origin);
   }
   const got = await hashPassword(password, row.salt);
-  if (!sameString(got, row.pass_hash)) return json({ error: 'Wrong password.' }, 401, origin);
+  if (!sameString(got, row.pass_hash)) return json({ error: BAD_UNLOCK }, 401, origin);
   await clearAttempts(env, ip, pack);
 
   const { results } = await env.DB.prepare(
@@ -224,7 +231,7 @@ async function unlock(request, env, origin) {
   const token = await sign({ typ: 'session', pack }, env.TOKEN_SECRET, 2 * 60 * 60);
   return json(
     {
-      pack: { slug: row.slug, title: row.title, note: row.note },
+      pack: { slug: row.slug, title: row.title, note: row.note, hasZip: !!row.zip_key, zipSize: row.zip_size },
       tracks: results || [],
       token,
     },
@@ -239,7 +246,7 @@ async function session(request, env, origin) {
   const claim = await verify(url.searchParams.get('t'), env.TOKEN_SECRET, 'session');
   if (!claim) return json({ error: 'expired' }, 401, origin);
 
-  const row = await env.DB.prepare('SELECT slug, title, note FROM packs WHERE slug = ?').bind(claim.pack).first();
+  const row = await env.DB.prepare('SELECT slug, title, note, zip_key, zip_size FROM packs WHERE slug = ?').bind(claim.pack).first();
   if (!row) return json({ error: 'gone' }, 404, origin);
 
   const { results } = await env.DB.prepare(
@@ -248,7 +255,15 @@ async function session(request, env, origin) {
     .bind(claim.pack)
     .all();
 
-  return json({ pack: row, tracks: results || [], token: url.searchParams.get('t') }, 200, origin);
+  return json(
+    {
+      pack: { slug: row.slug, title: row.title, note: row.note, hasZip: !!row.zip_key, zipSize: row.zip_size },
+      tracks: results || [],
+      token: url.searchParams.get('t'),
+    },
+    200,
+    origin
+  );
 }
 
 async function download(request, env, origin, ctx) {
@@ -257,10 +272,22 @@ async function download(request, env, origin, ctx) {
   if (!claim) return json({ error: 'Session expired. Enter the password again.' }, 401, origin);
   if (!email || !EMAIL_RE.test(String(email).trim())) return json({ error: 'That email does not look right.' }, 400, origin);
 
-  const row = await env.DB.prepare('SELECT id, title, master_key, master_name FROM tracks WHERE id = ? AND pack = ?')
-    .bind(track, claim.pack)
-    .first();
-  if (!row) return json({ error: 'Track not found.' }, 404, origin);
+  // track === 'all' hands over the whole pack. The zip is built and uploaded by
+  // tools/pack.py, not assembled here: zipping hundreds of MB of WAV inside a Worker
+  // would blow the CPU limit, and the file never changes between downloads.
+  let row;
+  if (track === 'all') {
+    const p = await env.DB.prepare('SELECT slug, title, zip_key, zip_name FROM packs WHERE slug = ?')
+      .bind(claim.pack)
+      .first();
+    if (!p || !p.zip_key) return json({ error: 'The full-pack download is not ready yet.' }, 404, origin);
+    row = { id: 0, title: p.title + ' (full pack)', master_key: p.zip_key, master_name: p.zip_name };
+  } else {
+    row = await env.DB.prepare('SELECT id, title, master_key, master_name FROM tracks WHERE id = ? AND pack = ?')
+      .bind(track, claim.pack)
+      .first();
+    if (!row) return json({ error: 'Track not found.' }, 404, origin);
+  }
 
   const cf = request.cf || {};
   await env.DB.prepare(

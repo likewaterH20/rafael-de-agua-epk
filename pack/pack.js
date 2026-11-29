@@ -20,7 +20,7 @@
 
   // ?p=slug, or /pack/#slug, defaulting to the one pack most links will use.
   var params = new URLSearchParams(location.search);
-  var slug = params.get('p') || location.hash.replace('#', '') || 'originals';
+  var slug = params.get('p') || location.hash.replace('#', '') || 'kpop-1';
 
   var token = null;
   var audio = new Audio();
@@ -49,7 +49,9 @@
     })
       .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
       .then(function (res) {
-        if (!res.ok) throw new Error(res.d.error || 'Wrong password.');
+        // The server deliberately gives one message for a bad password AND a dead
+        // link, so nobody can discover which packs exist. Just show what it says.
+        if (!res.ok) throw new Error(res.d.error || 'Wrong password, or this link is no longer valid.');
         token = res.d.token;
         try { sessionStorage.setItem('pk:' + slug, token); } catch (_) {}
         render(res.d);
@@ -79,6 +81,16 @@
     var note = $('#pk-note');
     note.textContent = data.pack.note || '';
     note.hidden = !data.pack.note;
+
+    // whole-pack download, only when the zip has actually been built
+    var allRow = $('#all-row');
+    if (data.pack.hasZip) {
+      allRow.hidden = false;
+      $('#all-meta').textContent =
+        (data.tracks || []).length + ' tracks' + (data.pack.zipSize ? '  ·  ' + data.pack.zipSize : '');
+    } else {
+      allRow.hidden = true;
+    }
 
     list.textContent = '';
     (data.tracks || []).forEach(function (t, i) {
@@ -186,6 +198,10 @@
     modal.hidden = false;
     setTimeout(function () { $('#email').focus(); }, 30);
   }
+
+  $('#all-dl').addEventListener('click', function () {
+    askEmail({ id: 'all', title: 'The whole pack' });
+  });
 
   $('#cancel').addEventListener('click', function () { modal.hidden = true; pending = null; });
   modal.addEventListener('click', function (e) { if (e.target === modal) { modal.hidden = true; pending = null; } });
