@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""
+Rafael De Agua — manage the private music packs.
+
+  python3 tools/pack.py new  <slug> "Pack title" "password" ["note shown to them"]
+  python3 tools/pack.py add  <slug> <audio-file> ["Track title"] ["note, e.g. 124 BPM · Am"]
+  python3 tools/pack.py list [slug]
+  python3 tools/pack.py log
+  python3 tools/pack.py passwd <slug> "new password"
+
+What `add` does, so there are no surprises:
+  1. makes a 128 kbps mp3 PREVIEW (that is what streams on the page)
+  2. uploads the preview AND your original master to the private R2 bucket
+  3. writes the row to D1
+
+🚨 The audio never enters the git repo. The repo is public; the bucket is not.
+
+Requires: ffmpeg (already on his PATH) and `npx wrangler` logged in.
+"""
+
+import base64
+import hashlib
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+
+# PACK_LOCAL=1 points every command at the local simulated D1/R2 instead of the real
+# Cloudflare ones. Used for testing the page before anything is deployed.
+REMOTE = "--local" if os.environ.get("PACK_LOCAL") == "1" else "--remote"
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+WORKER = os.path.join(ROOT, "pack-worker")
+BUCKET = "rda-packs"
+DB = "rda-packs"
+
+# Must match the Worker's hashPassword() exactly or nobody can log in.
+PBKDF2_ITERATIONS = 100_000
+
+
+def b64url(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def unb64url(s: str) -> bytes:
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def hash_password(password: str, salt_b64: str) -> str:
+    bits = hashlib.pbkdf2_hmac("sha256", password.encode(), unb64url(salt_b64), PBKDF2_ITERATIONS, 32)
+    return b64url(bits)
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, cwd=WORKER, text=True, capture_output=True, **kw)
+
+
+def d1(sql: str, params=None):
+    """One statement against the remote D1. Values are inlined as quoted literals."""
+    if params:
+        for p in params:
+            if p is None:
+                sql = sql.replace("?", "NULL", 1)
+            elif isinstance(p, int):
+                sql = sql.replace("?", str(p), 1)
+            else:
+                sql = sql.replace("?", "'" + str(p).replace("'", "''") + "'", 1)
+    r = run(["npx", "wrangler", "d1", "execute", DB, "--json", REMOTE, "--command", sql])
+    if r.returncode != 0:
+        sys.exit("D1 failed:\n" + (r.stderr or r.stdout))
+    try:
+        payload = json.loads(r.stdout[r.stdout.index("[") :])
+        return payload[0].get("results", [])
+    except Exception:
+        return []
+
+
+def r2_put(local: str, key: str, content_type: str):
+    # wrangler runs with cwd=pack-worker/, so a relative path would resolve wrongly.
+    r = run(
+        [
+            "npx", "wrangler", "r2", "object", "put", f"{BUCKET}/{key}",
+            "--file", os.path.abspath(local), "--content-type", content_type, REMOTE,
+        ]
+    )
+    if r.returncode != 0:
+        sys.exit("R2 upload failed:\n" + (r.stderr or r.stdout))
+    print(f"  uploaded  {key}")
+
+
+def duration_of(path: str) -> str:
+    r = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+        text=True, capture_output=True,
+    )
+    try:
+        s = int(float(r.stdout.strip()))
+        return f"{s // 60}:{s % 60:02d}"
+    except Exception:
+        return ""
+
+
+def slugify(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:60] or "track"
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_new(slug, title, password, note=None):
+    salt = b64url(secrets.token_bytes(16))
+    d1(
+        "INSERT INTO packs (slug,title,note,salt,pass_hash,created) VALUES (?,?,?,?,?,datetime('now'))",
+        [slug, title, note, salt, hash_password(password, salt)],
+    )
+    print(f"\nPack created: {title}")
+    print(f"  link      https://rafaeldeagua.com/pack/?p={slug}")
+    print(f"  password  {password}")
+    print("\nSend those two together. The password is not recoverable from the database,")
+    print("so keep it somewhere. `pack.py passwd` sets a new one.")
+
+
+def cmd_passwd(slug, password):
+    salt = b64url(secrets.token_bytes(16))
+    d1("UPDATE packs SET salt=?, pass_hash=? WHERE slug=?", [salt, hash_password(password, salt), slug])
+    print(f"Password for '{slug}' is now: {password}")
+
+
+def cmd_add(slug, path, title=None, note=None):
+    if not os.path.isfile(path):
+        sys.exit(f"No such file: {path}")
+    title = title or os.path.splitext(os.path.basename(path))[0]
+    base = slugify(title)
+    ext = os.path.splitext(path)[1].lower() or ".wav"
+
+    preview_key = f"{slug}/preview/{base}.mp3"
+    master_key = f"{slug}/master/{base}{ext}"
+    master_name = f"{title}{ext}"
+
+    tmp = os.path.join("/tmp", f"pk-{base}.mp3")
+    print(f"\n{title}")
+    print("  encoding preview (128k mp3)…")
+    enc = subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-i", path, "-vn", "-c:a", "libmp3lame", "-b:a", "128k", tmp],
+        text=True, capture_output=True,
+    )
+    if enc.returncode != 0:
+        sys.exit("ffmpeg failed:\n" + enc.stderr)
+
+    r2_put(tmp, preview_key, "audio/mpeg")
+    r2_put(path, master_key, "application/octet-stream")
+    os.remove(tmp)
+
+    rows = d1("SELECT COALESCE(MAX(sort),0)+1 AS n FROM tracks WHERE pack=?", [slug])
+    nxt = rows[0]["n"] if rows else 1
+    d1(
+        "INSERT INTO tracks (pack,title,note,duration,preview_key,master_key,master_name,sort) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        [slug, title, note, duration_of(path), preview_key, master_key, master_name, nxt],
+    )
+    print(f"  added to pack '{slug}' as #{nxt}")
+
+
+def cmd_list(slug=None):
+    if slug:
+        rows = d1("SELECT id,sort,title,duration,note FROM tracks WHERE pack=? ORDER BY sort,id", [slug])
+        if not rows:
+            print(f"No tracks in '{slug}'.")
+            return
+        for r in rows:
+            print(f"  {r['sort']:>2}. [{r['id']}] {r['title']}  {r.get('duration') or ''}  {r.get('note') or ''}")
+    else:
+        for r in d1("SELECT slug,title,created FROM packs ORDER BY created DESC"):
+            n = d1("SELECT COUNT(*) AS c FROM tracks WHERE pack=?", [r["slug"]])
+            print(f"  {r['slug']:<22} {r['title']}  ({n[0]['c'] if n else 0} tracks)")
+
+
+def cmd_log():
+    rows = d1("SELECT ts,email,pack,track_title,country,city FROM downloads ORDER BY id DESC LIMIT 200")
+    if not rows:
+        print("No downloads yet.")
+        return
+    print(f"\n{'when':<22}{'email':<34}{'track':<34}where")
+    print("-" * 104)
+    for r in rows:
+        where = ", ".join(x for x in [r.get("city"), r.get("country")] if x)
+        print(f"{(r['ts'] or '')[:19]:<22}{(r['email'] or '')[:33]:<34}{(r['track_title'] or '')[:33]:<34}{where}")
+    print(f"\n{len(rows)} download(s).")
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    cmd, args = sys.argv[1], sys.argv[2:]
+    fns = {"new": cmd_new, "add": cmd_add, "list": cmd_list, "log": cmd_log, "passwd": cmd_passwd}
+    if cmd not in fns:
+        sys.exit(__doc__)
+    try:
+        fns[cmd](*args)
+    except TypeError:
+        sys.exit(f"Wrong arguments for '{cmd}'.\n{__doc__}")
+
+
+if __name__ == "__main__":
+    main()

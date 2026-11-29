@@ -1,0 +1,18 @@
+name = "rda-packs"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# Private bucket. Never made public, never given an r2.dev domain.
+# Every byte is served through the Worker so a download can be logged first.
+[[r2_buckets]]
+binding = "PACKS"
+bucket_name = "rda-packs"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "rda-packs"
+database_id = "local-dev-placeholder"
+
+# Secrets are NOT here. Set them once, after the first deploy:
+#   npx wrangler secret put TOKEN_SECRET
+#   npx wrangler secret put ADMIN_KEY

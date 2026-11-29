@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Private Pack — Rafael De Agua</title>
+<!-- Private link. Keep it out of search results. -->
+<meta name="robots" content="noindex, nofollow">
+<meta name="description" content="Private music pack.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400;1,6..96,400&family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 fill=%27%230b0809%27/%3E%3Ctext x=%2732%27 y=%2748%27 text-anchor=%27middle%27 font-family=%27Helvetica,Arial,sans-serif%27 font-weight=%27700%27 font-size=%2748%27 fill=%27%23e6b24d%27%3ER%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body class="pack-body">
+
+<nav class="nav">
+  <a class="mark" href="../index.html" aria-label="Rafael De Agua"><span class="mk-full">Rafael De Agua</span><span class="mk-short">RDA</span></a>
+  <ul>
+    <li class="keep"><a href="../index.html">DJ</a></li>
+    <li class="keep"><a class="book" href="../index.html#contact">Book</a></li>
+  </ul>
+</nav>
+
+<main class="pk">
+
+  <!-- 1. locked -->
+  <section class="pk-gate" id="gate">
+    <div class="eyebrow">Private Pack</div>
+    <h1 class="display pk-h1">Originals, <em>unreleased.</em></h1>
+    <p class="pk-sub">Enter the password Rafael sent you.</p>
+    <form class="pk-form" id="unlock-form" autocomplete="off">
+      <input class="pk-input" id="pw" type="password" placeholder="Password" aria-label="Pack password" required>
+      <button class="pk-btn" type="submit" id="unlock-btn">Enter</button>
+    </form>
+    <p class="pk-err" id="gate-err" role="alert"></p>
+  </section>
+
+  <!-- 2. unlocked -->
+  <section class="pk-open" id="open" hidden>
+    <div class="eyebrow" id="pk-eyebrow">Private Pack</div>
+    <h1 class="display pk-h1" id="pk-title">Pack</h1>
+    <p class="pk-sub" id="pk-note"></p>
+
+    <ol class="pk-list" id="list"></ol>
+
+    <p class="pk-foot">
+      Previews stream here. Downloads are logged against the email you give, so Rafael
+      knows who has what. Please don't pass the files on.
+    </p>
+  </section>
+
+</main>
+
+<!-- email prompt, shown over the page when they hit Download -->
+<div class="pk-modal" id="modal" hidden>
+  <form class="pk-card" id="email-form" autocomplete="on">
+    <div class="eyebrow">Download</div>
+    <h2 class="pk-card-h" id="modal-track">Track</h2>
+    <p class="pk-sub">Your email, so Rafael knows who picked it up.</p>
+    <input class="pk-input" id="email" type="email" name="email" placeholder="you@studio.com" aria-label="Your email" required>
+    <div class="pk-card-row">
+      <button class="pk-btn" type="submit" id="dl-btn">Get the file</button>
+      <button class="pk-cancel" type="button" id="cancel">Cancel</button>
+    </div>
+    <p class="pk-err" id="modal-err" role="alert"></p>
+  </form>
+</div>
+
+<footer>
+  <img class="lockup" src="../assets/lockup-white.png" alt="LIKEWTER — Rafael De Agua">
+  <span>© 2026 Rafael De Agua · LIKEWTER</span>
+</footer>
+
+<script src="pack.js"></script>
+</body>
+</html>

@@ -429,3 +429,76 @@ a.rel{color:inherit}
 body.shot .hero{min-height:0;height:auto}
 body.shot .hero-photo{min-height:0;height:900px}
 body.shot .p-hero{min-height:0}
+
+/* ============================================================
+   Private pack page (/pack/). Uses the same tokens as the EPK:
+   Bodoni for the one display line, Instrument Sans for everything
+   read, gold accent, teal hairlines. No new colours, no new type.
+   ============================================================ */
+.pack-body{min-height:100svh;display:flex;flex-direction:column}
+.pk{flex:1;max-width:760px;width:100%;margin:0 auto;padding:clamp(120px,16vh,180px) var(--gutter) clamp(44px,5.2vw,76px)}
+.pk>*+*{margin-top:var(--stack)}
+.pk-h1{font-size:clamp(34px,5.4vw,64px);line-height:1.05;margin:14px 0 0}
+.pk-h1 em{font-style:italic;color:var(--gold)}
+.pk-sub{max-width:46ch;color:var(--paper-2);margin:18px 0 0}
+/* the --stack token only reaches direct children of .pk, so the blocks inside
+   each state need it declared too, or the gate reads cramped */
+.pk-form{margin-top:var(--stack)}
+.pk-list{margin-top:var(--stack)}
+.pk-gate .pk-err,.pk-open .pk-foot{margin-top:18px}
+
+/* gate */
+.pk-form{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.pk-input{flex:1 1 220px;min-width:0;background:transparent;border:0;border-bottom:1px solid var(--line);
+  color:var(--paper);font-size:17px;padding:12px 2px;outline:0;transition:border-color .25s}
+.pk-input:focus{border-bottom-color:var(--gold)}
+.pk-input::placeholder{color:var(--grey)}
+.pk-btn{background:var(--gold);border:1px solid var(--gold);color:var(--ink);padding:12px 26px;
+  font-size:12px;letter-spacing:.2em;text-transform:uppercase;font-weight:500;cursor:pointer;
+  transition:background .25s,color .25s,box-shadow .25s}
+.pk-btn:hover:not(:disabled){background:transparent;color:var(--gold);box-shadow:0 0 0 1px var(--gold)}
+.pk-btn:disabled{opacity:.55;cursor:default}
+.pk-err{color:#e2766b;font-size:14px;margin:0;min-height:1.2em;opacity:0;transition:opacity .2s}
+.pk-err.on{opacity:1}
+
+/* track rows — same hairline rhythm as the mixes and genre lists */
+.pk-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.pk-row{position:relative;display:grid;grid-template-columns:34px 44px 1fr auto auto;align-items:center;
+  gap:14px;padding:16px 0;border-bottom:1px solid var(--line)}
+.pk-n{font-size:11px;letter-spacing:.2em;color:var(--gold)}
+.pk-play{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:none;
+  color:var(--gold);cursor:pointer;display:grid;place-items:center;padding:0;
+  transition:border-color .25s,transform .2s}
+.pk-play i{font-style:normal;font-size:12px;line-height:1}
+.pk-play:hover{border-color:var(--gold)}
+.pk-row.playing .pk-play{border-color:var(--gold)}
+.pk-mid{min-width:0}
+.pk-t{display:block;font-weight:500;font-size:clamp(16px,1.3vw,18px);line-height:1.4}
+.pk-meta{display:block;font-size:12px;letter-spacing:.06em;color:var(--paper-2);margin-top:5px}   /* NOT uppercase: it would turn the key Am into AM */
+.pk-d{font-size:12px;letter-spacing:.2em;color:var(--paper-2);white-space:nowrap}
+.pk-dl{background:none;border:1px solid rgba(239,230,214,.4);color:var(--paper);padding:9px 16px;
+  font-size:11px;letter-spacing:.2em;text-transform:uppercase;cursor:pointer;white-space:nowrap;
+  transition:border-color .25s,color .25s}
+.pk-dl:hover{border-color:var(--gold);color:var(--gold)}
+/* progress hairline, only visible on the playing row */
+.pk-bar{position:absolute;left:0;right:0;bottom:-1px;height:1px;background:transparent}
+.pk-row.playing .pk-bar{background:rgba(230,178,77,.18)}
+.pk-bar b{display:block;height:100%;width:0;background:var(--gold);transition:width .2s linear}
+.pk-foot{font-size:13px;line-height:1.6;color:var(--paper-2);max-width:54ch}
+
+@media (max-width:640px){
+  .pk-row{grid-template-columns:28px 40px 1fr;row-gap:10px}
+  .pk-d{grid-column:2/4;justify-self:start}
+  .pk-dl{grid-column:1/4;justify-self:start}
+}
+
+/* email prompt */
+.pk-modal{position:fixed;inset:0;z-index:70;background:rgba(11,8,9,.9);display:grid;place-items:center;padding:var(--gutter)}
+.pk-modal[hidden]{display:none}
+.pk-card{width:min(440px,100%);background:var(--ink);border:1px solid var(--line);padding:clamp(24px,4vw,36px)}
+.pk-card>*+*{margin-top:16px}
+.pk-card-h{font-family:var(--sub);font-weight:500;font-size:21px;line-height:1.3;margin:10px 0 0;letter-spacing:-.01em}
+.pk-card-row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.pk-cancel{background:none;border:0;color:var(--paper-2);font-size:12px;letter-spacing:.2em;
+  text-transform:uppercase;cursor:pointer;padding:12px 0}
+.pk-cancel:hover{color:var(--gold)}

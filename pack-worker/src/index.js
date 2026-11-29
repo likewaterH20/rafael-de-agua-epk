@@ -1,0 +1,297 @@
+/* Rafael De Agua — private music packs.
+ *
+ * The EPK is a static site, so it cannot hold private files, check a password or
+ * log anything. This Worker is the part that can. It sits in front of a private R2
+ * bucket and a D1 table.
+ *
+ * Shape of a visit:
+ *   POST /unlock    {pack, password}      -> track list + a signed token (2h)
+ *   GET  /stream    ?pack&track&t=token   -> previews, Range-aware so the player can seek
+ *   POST /download  {pack, track, email}  -> logs the email, returns a one-shot file token (60s)
+ *   GET  /file      ?t=fileToken          -> the master, as an attachment
+ *   GET  /admin/log ?key=ADMIN_KEY        -> who downloaded what
+ *
+ * 🚨 Audio NEVER goes in the GitHub repo. Anything in the repo is public to anyone
+ * who guesses the filename, password page or not. The bucket is private; every byte
+ * is served through here.
+ *
+ * Secrets (wrangler secret put ...): TOKEN_SECRET, ADMIN_KEY.
+ * Pack passwords live hashed in D1, never in this file.
+ */
+
+const ALLOWED_ORIGINS = [
+  'https://rafaeldeagua.com',
+  'https://www.rafaeldeagua.com',
+  'http://127.0.0.1:4545',
+  'http://localhost:4545',
+];
+
+const enc = new TextEncoder();
+
+/* ---------- small helpers ---------- */
+
+function cors(origin) {
+  const ok = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
+  return {
+    'Access-Control-Allow-Origin': ok,
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+    'Vary': 'Origin',
+  };
+}
+
+function json(data, status, origin) {
+  return new Response(JSON.stringify(data), {
+    status: status || 200,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...cors(origin) },
+  });
+}
+
+const b64url = {
+  enc(bytes) {
+    let s = '';
+    for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b);
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  },
+  dec(str) {
+    const s = atob(str.replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from(s, (c) => c.charCodeAt(0));
+  },
+};
+
+async function hmacKey(secret) {
+  return crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, [
+    'sign',
+    'verify',
+  ]);
+}
+
+/** Signed, expiring token. Not a JWT, just payload.signature — enough for this job. */
+async function sign(payload, secret, ttlSeconds) {
+  const body = { ...payload, exp: Math.floor(Date.now() / 1000) + ttlSeconds };
+  const data = b64url.enc(enc.encode(JSON.stringify(body)));
+  const sig = await crypto.subtle.sign('HMAC', await hmacKey(secret), enc.encode(data));
+  return `${data}.${b64url.enc(sig)}`;
+}
+
+async function verify(token, secret) {
+  if (typeof token !== 'string' || !token.includes('.')) return null;
+  const [data, sig] = token.split('.');
+  let okSig = false;
+  try {
+    okSig = await crypto.subtle.verify('HMAC', await hmacKey(secret), b64url.dec(sig), enc.encode(data));
+  } catch {
+    return null;
+  }
+  if (!okSig) return null;
+  let body;
+  try {
+    body = JSON.parse(new TextDecoder().decode(b64url.dec(data)));
+  } catch {
+    return null;
+  }
+  if (!body.exp || body.exp < Math.floor(Date.now() / 1000)) return null;
+  return body;
+}
+
+/** PBKDF2 so a leaked D1 dump does not hand over the pack passwords. */
+async function hashPassword(password, saltB64) {
+  const salt = b64url.dec(saltB64);
+  const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
+    base,
+    256
+  );
+  return b64url.enc(bits);
+}
+
+/** Constant-time compare, so response timing does not leak the password. */
+function sameString(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/* ---------- streaming R2 through the Worker ---------- */
+
+/* Range matters: without it the <audio> element cannot seek, and Safari will not
+ * play at all. Streaming costs duration, not CPU, so this stays inside the free tier. */
+async function streamFromR2(request, env, key, { download, filename }) {
+  const rangeHeader = request.headers.get('Range');
+  let opts = {};
+  if (rangeHeader) {
+    const m = /bytes=(\d*)-(\d*)/.exec(rangeHeader);
+    if (m) {
+      const start = m[1] ? parseInt(m[1], 10) : undefined;
+      const end = m[2] ? parseInt(m[2], 10) : undefined;
+      if (start !== undefined && end !== undefined) opts.range = { offset: start, length: end - start + 1 };
+      else if (start !== undefined) opts.range = { offset: start };
+      else if (end !== undefined) opts.range = { suffix: end };
+    }
+  }
+
+  const obj = await env.PACKS.get(key, opts);
+  if (!obj) return new Response('Not found', { status: 404 });
+
+  const headers = new Headers();
+  obj.writeHttpMetadata(headers);
+  headers.set('etag', obj.httpEtag);
+  headers.set('Accept-Ranges', 'bytes');
+  headers.set('Cache-Control', 'private, no-store');
+  if (!headers.get('Content-Type')) headers.set('Content-Type', 'audio/mpeg');
+  if (download) {
+    headers.set('Content-Disposition', `attachment; filename="${(filename || 'track').replace(/"/g, '')}"`);
+  }
+
+  if (obj.range && rangeHeader) {
+    const offset = obj.range.offset || 0;
+    const len = obj.range.length ?? obj.size - offset;
+    headers.set('Content-Range', `bytes ${offset}-${offset + len - 1}/${obj.size}`);
+    return new Response(obj.body, { status: 206, headers });
+  }
+  return new Response(obj.body, { status: 200, headers });
+}
+
+/* ---------- routes ---------- */
+
+async function unlock(request, env, origin) {
+  const { pack, password } = await request.json().catch(() => ({}));
+  if (!pack || !password) return json({ error: 'Missing pack or password.' }, 400, origin);
+
+  const row = await env.DB.prepare('SELECT slug, title, note, salt, pass_hash FROM packs WHERE slug = ?')
+    .bind(pack)
+    .first();
+
+  // Same message and roughly the same work whether the pack exists or not.
+  if (!row) {
+    await hashPassword(password, b64url.enc(crypto.getRandomValues(new Uint8Array(16))));
+    return json({ error: 'Wrong password.' }, 401, origin);
+  }
+  const got = await hashPassword(password, row.salt);
+  if (!sameString(got, row.pass_hash)) return json({ error: 'Wrong password.' }, 401, origin);
+
+  const { results } = await env.DB.prepare(
+    'SELECT id, title, artist, note, duration, master_name FROM tracks WHERE pack = ? ORDER BY sort, id'
+  )
+    .bind(pack)
+    .all();
+
+  const token = await sign({ pack }, env.TOKEN_SECRET, 2 * 60 * 60);
+  return json(
+    {
+      pack: { slug: row.slug, title: row.title, note: row.note },
+      tracks: results || [],
+      token,
+    },
+    200,
+    origin
+  );
+}
+
+/** Re-open a pack from a token the browser already holds, so a refresh does not re-ask. */
+async function session(request, env, origin) {
+  const url = new URL(request.url);
+  const claim = await verify(url.searchParams.get('t'), env.TOKEN_SECRET);
+  if (!claim) return json({ error: 'expired' }, 401, origin);
+
+  const row = await env.DB.prepare('SELECT slug, title, note FROM packs WHERE slug = ?').bind(claim.pack).first();
+  if (!row) return json({ error: 'gone' }, 404, origin);
+
+  const { results } = await env.DB.prepare(
+    'SELECT id, title, artist, note, duration, master_name FROM tracks WHERE pack = ? ORDER BY sort, id'
+  )
+    .bind(claim.pack)
+    .all();
+
+  return json({ pack: row, tracks: results || [], token: url.searchParams.get('t') }, 200, origin);
+}
+
+async function download(request, env, origin, ctx) {
+  const { track, email, token } = await request.json().catch(() => ({}));
+  const claim = await verify(token, env.TOKEN_SECRET);
+  if (!claim) return json({ error: 'Session expired. Enter the password again.' }, 401, origin);
+  if (!email || !EMAIL_RE.test(String(email).trim())) return json({ error: 'That email does not look right.' }, 400, origin);
+
+  const row = await env.DB.prepare('SELECT id, title, master_key, master_name FROM tracks WHERE id = ? AND pack = ?')
+    .bind(track, claim.pack)
+    .first();
+  if (!row) return json({ error: 'Track not found.' }, 404, origin);
+
+  const cf = request.cf || {};
+  await env.DB.prepare(
+    'INSERT INTO downloads (pack, track_id, track_title, email, ts, country, city, ua) VALUES (?,?,?,?,?,?,?,?)'
+  )
+    .bind(
+      claim.pack,
+      row.id,
+      row.title,
+      String(email).trim().toLowerCase(),
+      new Date().toISOString(),
+      cf.country || null,
+      cf.city || null,
+      (request.headers.get('User-Agent') || '').slice(0, 300)
+    )
+    .run();
+
+  // Short-lived and single-purpose: the link cannot be forwarded and still work.
+  const fileToken = await sign({ pack: claim.pack, key: row.master_key, name: row.master_name }, env.TOKEN_SECRET, 60);
+  return json({ url: `/file?t=${encodeURIComponent(fileToken)}` }, 200, origin);
+}
+
+async function adminLog(request, env, origin) {
+  const url = new URL(request.url);
+  const key = url.searchParams.get('key') || '';
+  if (!env.ADMIN_KEY || !sameString(key, env.ADMIN_KEY)) return json({ error: 'Nope.' }, 401, origin);
+
+  const { results } = await env.DB.prepare(
+    'SELECT pack, track_title, email, ts, country, city FROM downloads ORDER BY id DESC LIMIT 500'
+  ).all();
+  const packs = await env.DB.prepare('SELECT slug, title FROM packs ORDER BY slug').all();
+  return json({ downloads: results || [], packs: packs.results || [] }, 200, origin);
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const origin = request.headers.get('Origin') || '';
+
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(origin) });
+
+    try {
+      if (url.pathname === '/unlock' && request.method === 'POST') return await unlock(request, env, origin);
+      if (url.pathname === '/session') return await session(request, env, origin);
+      if (url.pathname === '/download' && request.method === 'POST') return await download(request, env, origin, ctx);
+      if (url.pathname === '/admin/log') return await adminLog(request, env, origin);
+
+      if (url.pathname === '/stream') {
+        const claim = await verify(url.searchParams.get('t'), env.TOKEN_SECRET);
+        if (!claim) return new Response('Session expired', { status: 401, headers: cors(origin) });
+        const row = await env.DB.prepare('SELECT preview_key FROM tracks WHERE id = ? AND pack = ?')
+          .bind(url.searchParams.get('track'), claim.pack)
+          .first();
+        if (!row) return new Response('Not found', { status: 404, headers: cors(origin) });
+        const res = await streamFromR2(request, env, row.preview_key, { download: false });
+        for (const [k, v] of Object.entries(cors(origin))) res.headers.set(k, v);
+        return res;
+      }
+
+      if (url.pathname === '/file') {
+        const claim = await verify(url.searchParams.get('t'), env.TOKEN_SECRET);
+        if (!claim || !claim.key) return new Response('Link expired', { status: 401, headers: cors(origin) });
+        const res = await streamFromR2(request, env, claim.key, { download: true, filename: claim.name });
+        for (const [k, v] of Object.entries(cors(origin))) res.headers.set(k, v);
+        return res;
+      }
+
+      if (url.pathname === '/health') return json({ ok: true }, 200, origin);
+
+      return json({ error: 'Not found' }, 404, origin);
+    } catch (err) {
+      return json({ error: 'Server error', detail: String(err && err.message || err) }, 500, origin);
+    }
+  },
+};
