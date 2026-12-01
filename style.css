@@ -576,3 +576,10 @@ body.shot .p-hero{min-height:0}
 .pk-row.pk-sub[hidden]{display:none}
 .pk-row.pk-sub .pk-t{font-size:15px;color:var(--paper-2)}
 .pk-row.pk-sub.playing .pk-t{color:var(--gold)}
+
+/* producer page: the private pack is the point, so it gets its own line */
+.prod-cta{display:inline-block;margin-top:var(--stack);font-family:var(--sub);font-weight:500;
+  font-size:clamp(19px,2.4vw,26px);letter-spacing:-.01em;color:var(--gold);
+  padding-bottom:8px;border-bottom:1px solid rgba(230,178,77,.45);transition:border-color .2s,opacity .2s}
+.prod-cta:hover{border-bottom-color:var(--gold);opacity:.85}
+.prod-note{margin:14px 0 0;font-size:13px;line-height:1.6;color:var(--paper-2)}
