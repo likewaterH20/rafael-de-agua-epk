@@ -110,8 +110,11 @@
   // the browser pauses the muted loop while it is off-screen and it stayed on the poster frame.
   const loop=$('.live-video video');
   if(loop){
-    const seen=()=>{ const r=loop.getBoundingClientRect(); return r.top<innerHeight&&r.bottom>0; };
-    const kick=()=>{ if(!document.hidden&&loop.paused&&seen()) loop.play().catch(()=>{}); };
+    // preload="none" in the HTML: 5.7 MB stays off the first load. Start buffering one screen early, play once visible.
+    const seen=(m=0)=>{ const r=loop.getBoundingClientRect(); return r.top<innerHeight*(1+m)&&r.bottom>-innerHeight*m; };
+    const kick=()=>{
+      if(loop.preload==='none'&&seen(1)){ loop.preload='auto'; loop.load(); }
+      if(!document.hidden&&loop.paused&&seen()) loop.play().catch(()=>{}); };
     document.addEventListener('visibilitychange',kick);
     addEventListener('load',kick); addEventListener('scroll',kick,{passive:true}); addEventListener('resize',kick);
     kick(); setTimeout(kick,400);
@@ -135,7 +138,7 @@
   if(lb){
     const im=$('img',lb);
     let dragged=false; addEventListener('mousedown',()=>{dragged=false}); addEventListener('mousemove',e=>{ if(e.buttons) dragged=true; });
-    $$('.gallery figure img').forEach(i=>i.parentElement.addEventListener('click',()=>{ if(dragged) return; im.src=i.src; lb.classList.add('open'); }));
+    $$('.gallery figure img').forEach(i=>i.parentElement.addEventListener('click',()=>{ if(dragged) return; im.src=i.dataset.full||i.src; lb.classList.add('open'); }));
     lb.addEventListener('click',()=>lb.classList.remove('open'));
     addEventListener('keydown',e=>{ if(e.key==='Escape') lb.classList.remove('open'); });
   }
@@ -339,7 +342,7 @@
   $$('.watch-block').forEach(blk=>{
     const wg=$('.watch-grid',blk), sl=$$('.yt',wg), count=$('.w-count',blk); if(!wg||!sl.length) return;
     let idx=0;
-    const update=()=>{ const i=Math.round(wg.scrollLeft/wg.clientWidth); if(i!==idx){ idx=i; sl.forEach((f,k)=>{ if(k!==idx) ytUnload(f); }); } count.textContent=(idx+1)+' / '+sl.length; };
+    const update=()=>{ const i=Math.round(wg.scrollLeft/(wg.clientWidth||1)); /* ||1: 0/0 = NaN when the page boots with no width */ if(i!==idx){ idx=i; sl.forEach((f,k)=>{ if(k!==idx) ytUnload(f); }); } count.textContent=(idx+1)+' / '+sl.length; };
     wg.addEventListener('scroll',update,{passive:true}); update();
     const to=i=>{ i=Math.max(0,Math.min(sl.length-1,i)); wg.scrollTo({left:i*wg.clientWidth,behavior:document.hidden?'auto':'smooth'}); setTimeout(update,50); setTimeout(update,700); };
     $('.w-prev',blk).addEventListener('click',()=>to(idx-1)); $('.w-next',blk).addEventListener('click',()=>to(idx+1));

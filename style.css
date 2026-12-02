@@ -337,6 +337,12 @@ footer img{height:16px;opacity:.7}
 .f-social{line-height:1.4;display:flex;gap:clamp(16px,2.5vw,26px);flex-wrap:wrap}
 .f-social a{color:var(--paper-2);transition:color .2s}
 .f-social a:hover{color:var(--gold)}
+/* invisible tap area: small links get a ~44px target without changing how they look.
+   Horizontal reach stays under half the smallest gap so neighbours never overlap. */
+.nav li a::before,.f-social a::before,.mx-more::before{content:"";position:absolute;inset:-11px -3px}
+.f-social a,.mx-more{position:relative}
+.f-social a::before{inset:-14px -7px}
+.mx-more::before{inset:-8px -14px}
 footer img.lockup{height:64px;opacity:1}
 footer button{background:none;border:1px solid var(--line);color:var(--gold);font:inherit;letter-spacing:.2em;text-transform:uppercase;padding:8px 14px;cursor:pointer}
 
