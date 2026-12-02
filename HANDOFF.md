@@ -177,7 +177,7 @@ Current targets: **club frames ~61 mean / ~58 sd**, **hero portrait 34.9 / 40.8*
 **Owed by him:**
 
 - **Six set end times** for the live streams (002: 18:00→?, 1:11:30→?; 001: 25:44→?, 1:13:10→?; 004: 20:00→?, 1:23:44→?)
-- A decision on **first-load weight** (~4.5 MB — the strip thumbs are full-size photos)
+- ~~First-load weight~~ DONE Dec 2 2026 (`1f05da6`): 10.9 MB -> ~400 KB live. Strip shows `assets/strip/` 720px copies (`data-full` = original for the lightbox), images below the hero `loading="lazy"`, room video `preload="none"` and started by `site.js` one screen early. **New strip photo = make a 720px copy in `assets/strip/` too.**
 - **Social links (checked Dec 1 2026):** Instagram + SoundCloud already had rafaeldeagua.com; YouTube got a WEBSITE link added and published. LinkedIn only lists wavsd.com (it is his WAVS / AI-artist profile), so adding the DJ site there is his call
 - The **one-sheet PDF carries no website URL** — add `rafaeldeagua.com` to `tools/onesheet.py` and regenerate
 - Years active, a press line or quote; set length range (2–6 hrs is an assumption)
